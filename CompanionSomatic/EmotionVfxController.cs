@@ -88,16 +88,16 @@ namespace CompanionSomatic
                 return;
             }
 
-            float ambientMin = PluginSomatic.HeartVfxMinArousal != null ? PluginSomatic.HeartVfxMinArousal.Value : 25f;
-            float peakThreshold = PluginSomatic.HeartVfxPeakArousal != null ? PluginSomatic.HeartVfxPeakArousal.Value : 92f;
-            float ambientMinRate = PluginSomatic.HeartVfxAmbientMinRate != null ? PluginSomatic.HeartVfxAmbientMinRate.Value : 0.25f;
-            float ambientMaxRate = PluginSomatic.HeartVfxAmbientMaxRate != null ? PluginSomatic.HeartVfxAmbientMaxRate.Value : 1.8f;
-            float peakRate = PluginSomatic.HeartVfxPeakRate != null ? PluginSomatic.HeartVfxPeakRate.Value : 9.5f;
-            float decayVelThresh = PluginSomatic.HeartVfxDecayVelocityThreshold != null ? PluginSomatic.HeartVfxDecayVelocityThreshold.Value : 1.2f;
-            float surgeVelThresh = PluginSomatic.HeartVfxSurgeVelocityThreshold != null ? PluginSomatic.HeartVfxSurgeVelocityThreshold.Value : 2.2f;
+            float ambientMin = SomaticConfig.HeartVfxMinArousal != null ? SomaticConfig.HeartVfxMinArousal.Value : 25f;
+            float peakThreshold = SomaticConfig.HeartVfxPeakArousal != null ? SomaticConfig.HeartVfxPeakArousal.Value : 92f;
+            float ambientMinRate = SomaticConfig.HeartVfxAmbientMinRate != null ? SomaticConfig.HeartVfxAmbientMinRate.Value : 0.25f;
+            float ambientMaxRate = SomaticConfig.HeartVfxAmbientMaxRate != null ? SomaticConfig.HeartVfxAmbientMaxRate.Value : 1.8f;
+            float peakRate = SomaticConfig.HeartVfxPeakRate != null ? SomaticConfig.HeartVfxPeakRate.Value : 9.5f;
+            float decayVelThresh = SomaticConfig.HeartVfxDecayVelocityThreshold != null ? SomaticConfig.HeartVfxDecayVelocityThreshold.Value : 1.2f;
+            float surgeVelThresh = SomaticConfig.HeartVfxSurgeVelocityThreshold != null ? SomaticConfig.HeartVfxSurgeVelocityThreshold.Value : 2.2f;
 
-            Color surgeTint = PluginSomatic.HeartVfxSurgeTint != null ? PluginSomatic.HeartVfxSurgeTint.Value : SurgeTint;
-            Color peakTint = PluginSomatic.HeartVfxPeakTint != null ? PluginSomatic.HeartVfxPeakTint.Value : PeakTint;
+            Color surgeTint = SomaticConfig.HeartVfxSurgeTint != null ? SomaticConfig.HeartVfxSurgeTint.Value : SurgeTint;
+            Color peakTint = SomaticConfig.HeartVfxPeakTint != null ? SomaticConfig.HeartVfxPeakTint.Value : PeakTint;
 
             var main = _heartsPs.main;
             var emission = _heartsPs.emission;

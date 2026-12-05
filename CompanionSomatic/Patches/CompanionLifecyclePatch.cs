@@ -256,8 +256,8 @@ namespace CompanionSomatic.Patches
 
         private void ResetRoutineTimer()
         {
-            float min = PluginSomatic.MinRoutineInterval != null ? PluginSomatic.MinRoutineInterval.Value : 60f;
-            float max = PluginSomatic.MaxRoutineInterval != null ? PluginSomatic.MaxRoutineInterval.Value : 180f;
+            float min = SomaticConfig.MinRoutineInterval != null ? SomaticConfig.MinRoutineInterval.Value : 60f;
+            float max = SomaticConfig.MaxRoutineInterval != null ? SomaticConfig.MaxRoutineInterval.Value : 180f;
             _routineTimer = Random.Range(Mathf.Min(min, max), Mathf.Max(min, max));
         }
 
@@ -473,7 +473,7 @@ namespace CompanionSomatic.Patches
         [HarmonyPrefix]
         public static bool Prefix(Companion __instance)
         {
-            if (PluginSomatic.EnableCastleLifeFix != null && !PluginSomatic.EnableCastleLifeFix.Value) return true;
+            if (SomaticConfig.EnableCastleLifeFix != null && !SomaticConfig.EnableCastleLifeFix.Value) return true;
             if (__instance == null || __instance._ID == null || __instance._ID.isDead) return true;
             if (Global.code == null || Global.code.onGUI || Global.code.curlocation == null) return true;
 
@@ -503,7 +503,7 @@ namespace CompanionSomatic.Patches
         [HarmonyPostfix]
         public static void Postfix()
         {
-            if (PluginSomatic.EnableCastleLifeFix != null && !PluginSomatic.EnableCastleLifeFix.Value) return;
+            if (SomaticConfig.EnableCastleLifeFix != null && !SomaticConfig.EnableCastleLifeFix.Value) return;
 
             if (Player.code != null && Player.code.anim != null && Player.code.anim.enabled)
             {
@@ -548,7 +548,7 @@ namespace CompanionSomatic.Patches
         [HarmonyPrefix]
         public static bool Prefix(Companion __instance)
         {
-            if (PluginSomatic.EnableCastleLifeFix != null && !PluginSomatic.EnableCastleLifeFix.Value) return true;
+            if (SomaticConfig.EnableCastleLifeFix != null && !SomaticConfig.EnableCastleLifeFix.Value) return true;
             return false;
         }
     }

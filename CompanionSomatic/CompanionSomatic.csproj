@@ -101,18 +101,21 @@
     </Reference>
   </ItemGroup>
   <ItemGroup>
-    <Compile Include="BepInExPlugin.cs" />
+    <Compile Include="BreastPhysicsModule.cs" />
     <Compile Include="BreastGravityAddon.cs" />
+    <Compile Include="ClothingStateCache.cs" />
     <Compile Include="CompanionEmotionController.cs" />
     <Compile Include="EmotionAudioController.cs" />
     <Compile Include="EmotionVfxController.cs" />
     <Compile Include="FaceExpressions.cs" />
     <Compile Include="LoveInteractionInterpreter.cs" />
+    <Compile Include="NippleGuardPatch.cs" />
     <Compile Include="Patches\CharacterPatch.cs" />
     <Compile Include="Patches\CompanionLifecyclePatch.cs" />
     <Compile Include="PluginSomatic.cs" />
     <Compile Include="PoseLoader.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />
+    <Compile Include="SomaticConfig.cs" />
   </ItemGroup>
   <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />
 </Project>

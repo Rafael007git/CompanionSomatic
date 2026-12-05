@@ -1,8 +1,6 @@
 ﻿using System;
 using System.Reflection;
 using System.Collections.Generic;
-using BepInEx;
-using BepInEx.Configuration;
 using HarmonyLib;
 using UnityEngine;
 using UnityEngine.UI;
@@ -10,23 +8,17 @@ using Assets.DuckType.Jiggle;
 
 namespace CompanionSomatic
 {
-    [BepInPlugin("bugerry.BreastPhysics", "Breast Physics", "1.3.0")]
-    public partial class BepInExPlugin : BaseUnityPlugin
+    public static partial class BreastPhysicsModule
     {
-        private static BepInExPlugin context;
-        public static ConfigEntry<bool> modEnabled;
-        public static ConfigEntry<bool> isDebug;
-        public static ConfigEntry<int> nexusID;
-        public static ConfigEntry<int> updateMode;
-
-        public readonly string[] names = new string[] {
+        public static readonly string[] Names = new string[]
+        {
             "Jelly", "Spring", "Hold", "Mass", "Angle", "Limit", "Gravity", "Inertia", "Free3D"
         };
 
-        public readonly Dictionary<string, float> values = new Dictionary<string, float>();
-        public readonly Dictionary<string, Slider> sliders = new Dictionary<string, Slider>();
-        public readonly HashSet<Jiggle> jiggles = new HashSet<Jiggle>();
-        public Transform viewport = null;
+        public static readonly Dictionary<string, float> Values = new Dictionary<string, float>();
+        public static readonly Dictionary<string, Slider> Sliders = new Dictionary<string, Slider>();
+        public static readonly HashSet<Jiggle> Jiggles = new HashSet<Jiggle>();
+        public static Transform Viewport = null;
 
         public static void ApplyValue(Jiggle jiggle, string key, float val)
         {
@@ -74,31 +66,22 @@ namespace CompanionSomatic
             }
         }
 
-        private void Awake()
+        public static void UpdatePerFrame()
         {
-            context = this;
-            modEnabled = Config.Bind("General", "Enabled", true, "Enable this mod");
-            isDebug = Config.Bind("General", "IsDebug", false, "Enable debug logs");
-            nexusID = Config.Bind("General", "NexusID", 106, "Nexus mod ID for updates");
-            updateMode = Config.Bind("General", "Update Mode", 0, "0 = Auto, 1 = Per Frame, 2 = Post Frame, 3 = On Physics Update");
-
-            BreastGravityAddon.Initialize(Config);
-            Harmony.CreateAndPatchAll(Assembly.GetExecutingAssembly(), null);
-        }
-
-        private void Update()
-        {
-            if (!modEnabled.Value || updateMode.Value != 1) return;
-            foreach (var jiggle in jiggles)
+            if (!SomaticConfig.EnableBreastPhysics.Value || SomaticConfig.BreastUpdateMode.Value != 1) return;
+            foreach (var jiggle in Jiggles)
             {
+                if (jiggle == null) continue;
                 jiggle.ScheduledUpdate(Time.deltaTime);
                 BreastGravityAddon.ProcessBone(jiggle, Time.deltaTime);
             }
         }
 
-        public void ApplyValue(string key, float val)
+        public static void ApplyValue(string key, float val)
         {
-            var cc = Global.code.uiCustomization.curCharacterCustomization;
+            var cc = Global.code != null && Global.code.uiCustomization != null
+                ? Global.code.uiCustomization.curCharacterCustomization
+                : null;
             if (!cc) return;
 
             foreach (var jiggle in cc.body.rootBone.GetComponentsInChildren<Jiggle>())
@@ -108,23 +91,23 @@ namespace CompanionSomatic
                     ApplyValue(jiggle, key, val);
                 }
             }
-            values[$"{cc.name}/{key}"] = val;
+            Values[$"{cc.name}/{key}"] = val;
         }
 
-        public void AddSlider(UICustomization __instance, Transform viewport, string key, float init)
+        public static void AddSlider(UICustomization __instance, Transform viewport, string key, float init)
         {
-            var slider = __instance.panelSkin.GetComponentInChildren<Slider>();
-            var name = key.Replace('_', ' ');
-            slider = Instantiate(slider, viewport);
+            var template = __instance.panelSkin.GetComponentInChildren<Slider>();
+            var displayName = key.Replace('_', ' ');
+            var slider = UnityEngine.Object.Instantiate(template, viewport);
             slider.onValueChanged = new Slider.SliderEvent();
-            slider.name = name;
+            slider.name = displayName;
             slider.minValue = 0f;
             slider.maxValue = 1f;
             slider.value = init;
             slider.onValueChanged.AddListener((float val) => ApplyValue(key, val));
-            slider.transform.GetComponentInChildren<Text>().text = name;
-            Destroy(slider.GetComponentInChildren<LocalizationText>());
-            sliders[key] = slider;
+            slider.transform.GetComponentInChildren<Text>().text = displayName;
+            UnityEngine.Object.Destroy(slider.GetComponentInChildren<LocalizationText>());
+            Sliders[key] = slider;
         }
 
         [HarmonyPatch(typeof(UICustomization), "Start")]
@@ -135,27 +118,28 @@ namespace CompanionSomatic
             public static void Postfix(UICustomization __instance)
             {
                 var cc = __instance.curCharacterCustomization;
-                if (!modEnabled.Value || cc == null) return;
+                if (!SomaticConfig.EnableBreastPhysics.Value || cc == null) return;
 
-                context.viewport = __instance.panelBreasts.transform.GetChild(0).GetChild(0).GetChild(0);
-                var title = Instantiate(context.viewport.GetChild(0), context.viewport);
+                Viewport = __instance.panelBreasts.transform.GetChild(0).GetChild(0).GetChild(0);
+                var title = UnityEngine.Object.Instantiate(Viewport.GetChild(0), Viewport);
                 title.GetComponent<Text>().text = "Breast Physics";
                 title.name = "Breast Physics";
-                Destroy(title.GetComponent<LocalizationText>());
+                UnityEngine.Object.Destroy(title.GetComponentInChildren<LocalizationText>());
 
+                Sliders.Clear();
                 foreach (var jiggle in cc.body.rootBone.GetComponentsInChildren<Jiggle>())
                 {
                     if (jiggle.name.EndsWith("Pectoral"))
                     {
-                        context.AddSlider(__instance, context.viewport, "Jelly", 1f - jiggle.Dampening);
-                        context.AddSlider(__instance, context.viewport, "Spring", jiggle.SpringStrength);
-                        context.AddSlider(__instance, context.viewport, "Hold", 1f - jiggle.SoftLimitInfluence);
-                        context.AddSlider(__instance, context.viewport, "Mass", 1f - jiggle.SoftLimitStrength);
-                        context.AddSlider(__instance, context.viewport, "Angle", jiggle.HingeAngle / 150f);
-                        context.AddSlider(__instance, context.viewport, "Limit", jiggle.AngleLimit / 90f);
-                        context.AddSlider(__instance, context.viewport, "Gravity", GetValue(jiggle, "Gravity"));
-                        context.AddSlider(__instance, context.viewport, "Inertia", GetValue(jiggle, "Inertia"));
-                        context.AddSlider(__instance, context.viewport, "Free3D", GetValue(jiggle, "Free3D"));
+                        AddSlider(__instance, Viewport, "Jelly", 1f - jiggle.Dampening);
+                        AddSlider(__instance, Viewport, "Spring", jiggle.SpringStrength);
+                        AddSlider(__instance, Viewport, "Hold", 1f - jiggle.SoftLimitInfluence);
+                        AddSlider(__instance, Viewport, "Mass", 1f - jiggle.SoftLimitStrength);
+                        AddSlider(__instance, Viewport, "Angle", jiggle.HingeAngle / 150f);
+                        AddSlider(__instance, Viewport, "Limit", jiggle.AngleLimit / 90f);
+                        AddSlider(__instance, Viewport, "Gravity", GetValue(jiggle, "Gravity"));
+                        AddSlider(__instance, Viewport, "Inertia", GetValue(jiggle, "Inertia"));
+                        AddSlider(__instance, Viewport, "Free3D", GetValue(jiggle, "Free3D"));
                         break;
                     }
                 }
@@ -167,13 +151,13 @@ namespace CompanionSomatic
         {
             public static void Postfix(CharacterCustomization customization, bool isOpenChangeName = true)
             {
-                if (!modEnabled.Value || customization == null) return;
+                if (!SomaticConfig.EnableBreastPhysics.Value || customization == null) return;
 
                 foreach (var jiggle in customization.body.rootBone.GetComponentsInChildren<Jiggle>())
                 {
                     if (jiggle.name.EndsWith("Pectoral"))
                     {
-                        foreach (var slider in context.sliders)
+                        foreach (var slider in Sliders)
                         {
                             slider.Value.value = GetValue(jiggle, slider.Key);
                         }
@@ -190,10 +174,10 @@ namespace CompanionSomatic
 
             public static void Postfix(Mainframe __instance, CharacterCustomization customization)
             {
-                if (!modEnabled.Value) return;
+                if (!SomaticConfig.EnableBreastPhysics.Value || customization == null) return;
                 try
                 {
-                    foreach (var entry in context.values)
+                    foreach (var entry in Values)
                     {
                         var key = entry.Key.Split('/');
                         if (customization.name != key[0]) continue;
@@ -203,7 +187,7 @@ namespace CompanionSomatic
                 }
                 catch (Exception e)
                 {
-                    context.Logger.LogError("OnSave: " + e.Message);
+                    PluginSomatic.Log?.LogError("BreastPhysics OnSave: " + e.Message);
                 }
             }
         }
@@ -215,7 +199,7 @@ namespace CompanionSomatic
 
             public static void Postfix(Mainframe __instance, CharacterCustomization gen)
             {
-                if (!modEnabled.Value) return;
+                if (!SomaticConfig.EnableBreastPhysics.Value || gen == null) return;
 
                 var item = $"{__instance.foldername}/BreastPhysics/{gen.name}.txt";
                 if (ES2.Exists(item))
@@ -228,7 +212,7 @@ namespace CompanionSomatic
                             foreach (var d in data.loadedData)
                             {
                                 ApplyValue(jiggle, d.Key, (float)d.Value);
-                                context.values[$"{gen.name}/{d.Key}"] = (float)d.Value;
+                                Values[$"{gen.name}/{d.Key}"] = (float)d.Value;
                             }
                         }
                     }
@@ -241,14 +225,14 @@ namespace CompanionSomatic
         {
             public static void Postfix(CharacterCustomization customization, string presetname, string creator, Texture2D profile)
             {
-                if (!modEnabled.Value) return;
+                if (!SomaticConfig.EnableBreastPhysics.Value || customization == null) return;
                 try
                 {
                     foreach (var jiggle in customization.body.rootBone.GetComponentsInChildren<Jiggle>())
                     {
                         if (jiggle.name.EndsWith("Pectoral"))
                         {
-                            foreach (var name in context.names)
+                            foreach (var name in Names)
                             {
                                 var val = GetValue(jiggle, name);
                                 ES2.Save(val, $"Character Presets/{presetname}/BreastPhysics.txt?tag={name}");
@@ -259,7 +243,7 @@ namespace CompanionSomatic
                 }
                 catch (Exception e)
                 {
-                    context.Logger.LogError(e);
+                    PluginSomatic.Log?.LogError(e);
                 }
             }
         }
@@ -269,7 +253,7 @@ namespace CompanionSomatic
         {
             public static void Postfix(CharacterCustomization gen, string presetname)
             {
-                if (!modEnabled.Value) return;
+                if (!SomaticConfig.EnableBreastPhysics.Value || gen == null) return;
                 var item = $"Character Presets/{presetname}/BreastPhysics.txt";
                 if (ES2.Exists(item))
                 {
@@ -281,7 +265,7 @@ namespace CompanionSomatic
                             foreach (var d in data.loadedData)
                             {
                                 ApplyValue(jiggle, d.Key, (float)d.Value);
-                                if (context.sliders.TryGetValue(d.Key, out Slider slider))
+                                if (Sliders.TryGetValue(d.Key, out Slider slider) && slider != null)
                                 {
                                     slider.value = (float)d.Value;
                                 }
@@ -296,16 +280,15 @@ namespace CompanionSomatic
         public static class Jiggle_Start_Patch
         {
             public static MethodBase TargetMethod() => typeof(Jiggle).GetMethod("Start");
-
             public static void Prefix(Jiggle __instance)
             {
-                if (!modEnabled.Value) return;
+                if (!SomaticConfig.EnableBreastPhysics.Value) return;
                 var cc = __instance.GetComponentInParent<CharacterCustomization>();
                 if (cc && __instance.name.EndsWith("Pectoral"))
                 {
-                    foreach (var name in context.names)
+                    foreach (var name in Names)
                     {
-                        if (context.values.TryGetValue($"{cc.name}/{name}", out float val))
+                        if (Values.TryGetValue($"{cc.name}/{name}", out float val))
                         {
                             ApplyValue(__instance, name, val);
                         }
@@ -313,37 +296,32 @@ namespace CompanionSomatic
                     __instance.transform.localRotation = Quaternion.identity;
                 }
             }
-
             public static void Postfix(Jiggle __instance)
             {
-                if (!modEnabled.Value) return;
-                context.jiggles.Add(__instance);
+                if (!SomaticConfig.EnableBreastPhysics.Value) return;
+                Jiggles.Add(__instance);
                 JiggleScheduler.Deregister(__instance);
             }
         }
-
         [HarmonyPatch(typeof(Jiggle), "OnDestroy")]
         public static class Jiggle_OnDestroy_Patch
         {
             public static MethodBase TargetMethod() => typeof(Jiggle).GetMethod("OnDestroy");
-
             public static void Postfix(Jiggle __instance)
             {
-                if (!modEnabled.Value) return;
-                context.jiggles.Remove(__instance);
+                if (!SomaticConfig.EnableBreastPhysics.Value) return;
+                Jiggles.Remove(__instance);
                 BreastGravityAddon.Unregister(__instance);
             }
         }
-
         [HarmonyPatch(typeof(Jiggle), "LateUpdate")]
         public static class Jiggle_LateUpdate_Patch
         {
             public static MethodBase TargetMethod() => typeof(Jiggle).GetMethod("LateUpdate");
-
             public static bool Prefix(Jiggle __instance)
             {
-                if (!modEnabled.Value) return true;
-                if (updateMode.Value == 0 || updateMode.Value == 2)
+                if (!SomaticConfig.EnableBreastPhysics.Value) return true;
+                if (SomaticConfig.BreastUpdateMode.Value == 0 || SomaticConfig.BreastUpdateMode.Value == 2)
                 {
                     __instance.ScheduledUpdate(Time.deltaTime);
                     BreastGravityAddon.ProcessBone(__instance, Time.deltaTime);
@@ -351,16 +329,14 @@ namespace CompanionSomatic
                 return false;
             }
         }
-
         [HarmonyPatch(typeof(Jiggle), "FixedUpdate")]
         public static class Jiggle_FixedUpdate_Patch
         {
             public static MethodBase TargetMethod() => typeof(Jiggle).GetMethod("FixedUpdate");
-
             public static bool Prefix(Jiggle __instance)
             {
-                if (!modEnabled.Value) return true;
-                if (updateMode.Value == 3)
+                if (!SomaticConfig.EnableBreastPhysics.Value) return true;
+                if (SomaticConfig.BreastUpdateMode.Value == 3)
                 {
                     __instance.ScheduledUpdate(Time.deltaTime);
                     BreastGravityAddon.ProcessBone(__instance, Time.deltaTime);
@@ -370,4 +346,3 @@ namespace CompanionSomatic
         }
     }
 }
-

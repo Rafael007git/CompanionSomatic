@@ -56,7 +56,7 @@ namespace CompanionSomatic
         private bool _breathBaseCaptured;
 
         // Вспомогательное свойство внутри CompanionEmotionController:
-        private bool IsDisabledForPlayer => _customization != null && _customization._Player != null && (PluginSomatic.IncludePlayerCharacter == null || !PluginSomatic.IncludePlayerCharacter.Value);
+        private bool IsDisabledForPlayer => _customization != null && _customization._Player != null && (SomaticConfig.IncludePlayerCharacter == null || !SomaticConfig.IncludePlayerCharacter.Value);
 
         // Advanced lingerie state caching
         private bool _braHidesPanties;
@@ -219,8 +219,8 @@ namespace CompanionSomatic
             float effectiveTargetEmb = TargetEmbarrassment * arousalDampener;
 
             float embSpeed = (effectiveTargetEmb > Embarrassment)
-                ? PluginSomatic.BaseGainSpeed.Value * arousalDampener
-                : PluginSomatic.BaseDecaySpeed.Value;
+                ? SomaticConfig.BaseGainSpeed.Value * arousalDampener
+                : SomaticConfig.BaseDecaySpeed.Value;
 
             Embarrassment = Mathf.MoveTowards(Embarrassment, effectiveTargetEmb, embSpeed * dt);
 
@@ -259,7 +259,7 @@ namespace CompanionSomatic
             float targetWeight = _isCoveringSelf ? 1.0f : 0.0f;
             _coverBlendWeight = Mathf.MoveTowards(_coverBlendWeight, targetWeight, 2.0f * dt);
 
-            if (_wanderTracker != null && (PluginSomatic.EnableCastleLifeFix == null || PluginSomatic.EnableCastleLifeFix.Value) &&
+            if (_wanderTracker != null && (SomaticConfig.EnableCastleLifeFix == null || SomaticConfig.EnableCastleLifeFix.Value) &&
                 Global.code != null && !Global.code.onGUI && Global.code.curlocation != null && Global.code.curlocation.locationType == LocationType.home)
             {
                 _wanderTracker.Tick(Time.deltaTime);
@@ -273,7 +273,7 @@ namespace CompanionSomatic
                     _vfxController.Initialize(_headBone);
                 }
 
-                bool allowHearts = PluginSomatic.EnableHeartVfx == null || PluginSomatic.EnableHeartVfx.Value;
+                bool allowHearts = SomaticConfig.EnableHeartVfx == null || SomaticConfig.EnableHeartVfx.Value;
                 _vfxController.UpdateVfx(Arousal, _pendingArousalBurst, allowHearts);
                 _pendingArousalBurst = 0f;
             }
@@ -335,8 +335,8 @@ namespace CompanionSomatic
 
             // Плавно меняем прозрачность цвета (от 0 до MaxBlushAlpha) в зависимости от Embarrassment
             float normalizedEmb = Mathf.Clamp01(Embarrassment / 100f);
-            Color targetColor = PluginSomatic.BlushColorConfig != null ? PluginSomatic.BlushColorConfig.Value : new Color(0.85f, 0.22f, 0.28f, 1f);
-            targetColor.a = normalizedEmb * (PluginSomatic.MaxBlushAlpha != null ? PluginSomatic.MaxBlushAlpha.Value : 0.75f);
+            Color targetColor = SomaticConfig.BlushColorConfig != null ? SomaticConfig.BlushColorConfig.Value : new Color(0.85f, 0.22f, 0.28f, 1f);
+            targetColor.a = normalizedEmb * (SomaticConfig.MaxBlushAlpha != null ? SomaticConfig.MaxBlushAlpha.Value : 0.75f);
 
             mats[1].SetColor("_Mask2_Rchannel_ColorAmountA", targetColor);
             mats[2].SetColor("_Mask2_Rchannel_ColorAmountA", targetColor);
@@ -355,8 +355,8 @@ namespace CompanionSomatic
             if (mats != null && mats.Length > 20)
             {
                 float baseGloss = _customization.skinGlossiness;
-                float boost = PluginSomatic.SweatGlossBoost != null ? PluginSomatic.SweatGlossBoost.Value : 0.30f;
-                float minPeak = PluginSomatic.MinPeakSweatGloss != null ? PluginSomatic.MinPeakSweatGloss.Value : 0.12f;
+                float boost = SomaticConfig.SweatGlossBoost != null ? SomaticConfig.SweatGlossBoost.Value : 0.30f;
+                float minPeak = SomaticConfig.MinPeakSweatGloss != null ? SomaticConfig.MinPeakSweatGloss.Value : 0.12f;
 
                 float peakGloss = Mathf.Max(baseGloss + boost, minPeak);
                 float targetSmoothness = Mathf.Lerp(baseGloss, peakGloss, stressFactor);
@@ -474,53 +474,11 @@ namespace CompanionSomatic
 
         private void EvaluateSensors()
         {
-            // --- VANILLA CLOTHES INITIAL SCAN ---
-            bool armorActive = _customization.armor != null && _customization.armor.gameObject.activeInHierarchy;
-            bool braActive = _customization.bra != null && _customization.bra.gameObject.activeInHierarchy;
-            bool pantiesActive = _customization.panties != null && _customization.panties.gameObject.activeInHierarchy;
-
-            // Reset advanced lingerie flag
-            _braHidesPanties = false;
-
-            // Dynamic check for full-body lingerie (dresses, bodysuits, closed swimsuits)
-            if (braActive)
-            {
-                try
-                {
-                    var itemComp = _customization.bra.GetComponent<Item>();
-                    if (itemComp != null)
-                    {
-                        var appealComp = itemComp.GetAppeal();
-                        if (appealComp != null)
-                        {
-                            // Reads the vanilla flag that automatically hides panties mesh
-                            _braHidesPanties = appealComp.hidePanties;
-                        }
-                    }
-                }
-                catch (Exception)
-                {
-                    // Soft fallback if component structure temporarily fails during outfit swaps
-                    _braHidesPanties = false;
-                }
-            }
-
-            // --- NUDITY DETERMINATION ---
-            if (armorActive)
-            {
-                // Rule 1: Active Armor completely covers BOTH top and bottom zones
-                _isTopNaked = false;
-                _isBottomNaked = false;
-            }
-            else
-            {
-                // Rule 2: Top is naked if NO active Armor AND NO active Bra
-                _isTopNaked = !braActive;
-
-                // Rule 3: Bottom is naked if NO active Armor AND NO active Panties...
-                // EXCEPT when active Bra acts as full-body lingerie (hidePanties == true)
-                _isBottomNaked = !pantiesActive && !_braHidesPanties;
-            }
+            // --- UNIFIED CLOTHING STATE ---
+            var clothes = ClothingStateCache.GetState(_customization);
+            _isTopNaked = !clothes.IsChestCovered;
+            _isBottomNaked = !clothes.IsBottomCovered;
+            _braHidesPanties = clothes.IsBottomCovered && !clothes.IsChestCovered;
 
             bool isNaked = _isTopNaked || _isBottomNaked;
 
@@ -621,7 +579,7 @@ namespace CompanionSomatic
 
         private void OnGUI()
         {
-            if (!PluginSomatic.ShowDebugOverlay.Value || IsDisabledForPlayer) return;
+            if (!SomaticConfig.ShowDebugOverlay.Value || IsDisabledForPlayer) return;
 
             Camera cam = Camera.main;
             if (cam == null || _headBone == null) return;
