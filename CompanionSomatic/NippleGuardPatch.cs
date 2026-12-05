@@ -81,7 +81,6 @@ namespace CompanionSomatic
             {
                 if (__instance == null) return;
                 ClothingStateCache.Invalidate(__instance);
-                __instance.RefreshAppearence();
             }
         }
     }

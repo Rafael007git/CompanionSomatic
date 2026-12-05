@@ -104,7 +104,7 @@ namespace CompanionSomatic
             bool hasBraChest = IsTransformVisiblyActive(cc.bra) && !MatchesAnyKeyword(cc.bra.name, _openChestKeywords);
             bool chestCovered = hasArmorChest || hasBraChest;
 
-            // 2. Низ (интимная зона для смущения): наша старая логика без изменений
+            // 2. Низ (интимная зона для смущения): точная старая логика (armor, panties или платье в слоте bra)
             bool braHidesPanties = false;
             if (IsTransformVisiblyActive(cc.bra))
             {
@@ -118,7 +118,6 @@ namespace CompanionSomatic
 
             bool bottomCovered =
                 IsTransformVisiblyActive(cc.armor) ||
-                IsTransformVisiblyActive(cc.leggings) ||
                 IsTransformVisiblyActive(cc.panties) ||
                 braHidesPanties;
 
@@ -139,24 +138,26 @@ namespace CompanionSomatic
             };
         }
 
-        private static bool IsSlotInBlockList(Transform slot, List<string> blockKeywords)
-        {
-            if (blockKeywords == null || blockKeywords.Count == 0) return false;
-            if (!IsTransformVisiblyActive(slot)) return false;
-            return MatchesAnyKeyword(slot.name, blockKeywords);
-        }
-
         private static bool IsTransformVisiblyActive(Transform tf)
         {
             if (tf == null || !tf.gameObject.activeInHierarchy) return false;
+
             var renderers = tf.GetComponentsInChildren<Renderer>(true);
-            if (renderers == null || renderers.Length == 0) return true;
+            if (renderers == null || renderers.Length == 0) return false;
+
             for (int i = 0; i < renderers.Length; i++)
             {
                 if (renderers[i] != null && renderers[i].enabled)
                     return true;
             }
             return false;
+        }
+
+        private static bool IsSlotInBlockList(Transform slot, List<string> blockKeywords)
+        {
+            if (blockKeywords == null || blockKeywords.Count == 0) return false;
+            if (!IsTransformVisiblyActive(slot)) return false;
+            return MatchesAnyKeyword(slot.name, blockKeywords);
         }
 
         private static bool MatchesAnyKeyword(string rawName, List<string> keywords)

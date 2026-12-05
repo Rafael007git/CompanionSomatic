@@ -113,8 +113,6 @@ namespace CompanionSomatic
         [HarmonyPatch(typeof(UICustomization), "Start")]
         public static class UICustomization_Start_Patch
         {
-            public static MethodBase TargetMethod() => typeof(UICustomization).GetMethod("Start");
-
             public static void Postfix(UICustomization __instance)
             {
                 var cc = __instance.curCharacterCustomization;
@@ -170,8 +168,6 @@ namespace CompanionSomatic
         [HarmonyPatch(typeof(Mainframe), "SaveCharacterCustomization")]
         public static class Mainframe_SaveCharacterCustomization_Patch
         {
-            public static MethodBase TargetMethod() => typeof(Mainframe).GetMethod("SaveCharacterCustomization");
-
             public static void Postfix(Mainframe __instance, CharacterCustomization customization)
             {
                 if (!SomaticConfig.EnableBreastPhysics.Value || customization == null) return;
@@ -195,8 +191,6 @@ namespace CompanionSomatic
         [HarmonyPatch(typeof(Mainframe), "LoadCharacterCustomization")]
         public static class Mainframe_LoadCharacterCustomization_Patch
         {
-            public static MethodBase TargetMethod() => typeof(Mainframe).GetMethod("LoadCharacterCustomization");
-
             public static void Postfix(Mainframe __instance, CharacterCustomization gen)
             {
                 if (!SomaticConfig.EnableBreastPhysics.Value || gen == null) return;
@@ -279,7 +273,6 @@ namespace CompanionSomatic
         [HarmonyPatch(typeof(Jiggle), "Start")]
         public static class Jiggle_Start_Patch
         {
-            public static MethodBase TargetMethod() => typeof(Jiggle).GetMethod("Start");
             public static void Prefix(Jiggle __instance)
             {
                 if (!SomaticConfig.EnableBreastPhysics.Value) return;
@@ -303,10 +296,10 @@ namespace CompanionSomatic
                 JiggleScheduler.Deregister(__instance);
             }
         }
+
         [HarmonyPatch(typeof(Jiggle), "OnDestroy")]
         public static class Jiggle_OnDestroy_Patch
         {
-            public static MethodBase TargetMethod() => typeof(Jiggle).GetMethod("OnDestroy");
             public static void Postfix(Jiggle __instance)
             {
                 if (!SomaticConfig.EnableBreastPhysics.Value) return;
@@ -314,10 +307,10 @@ namespace CompanionSomatic
                 BreastGravityAddon.Unregister(__instance);
             }
         }
+
         [HarmonyPatch(typeof(Jiggle), "LateUpdate")]
         public static class Jiggle_LateUpdate_Patch
         {
-            public static MethodBase TargetMethod() => typeof(Jiggle).GetMethod("LateUpdate");
             public static bool Prefix(Jiggle __instance)
             {
                 if (!SomaticConfig.EnableBreastPhysics.Value) return true;
@@ -329,10 +322,10 @@ namespace CompanionSomatic
                 return false;
             }
         }
+
         [HarmonyPatch(typeof(Jiggle), "FixedUpdate")]
         public static class Jiggle_FixedUpdate_Patch
         {
-            public static MethodBase TargetMethod() => typeof(Jiggle).GetMethod("FixedUpdate");
             public static bool Prefix(Jiggle __instance)
             {
                 if (!SomaticConfig.EnableBreastPhysics.Value) return true;
