@@ -3,6 +3,7 @@ using BepInEx.Logging;
 using HarmonyLib;
 using System.Collections.Generic;
 using System.IO;
+using System.Reflection;
 using UnityEngine;
 using static CompanionSomatic.EmotionVfxController;
 
@@ -43,7 +44,17 @@ namespace CompanionSomatic
                 LoadAssets();
 
                 harmony = new Harmony(PluginGuid);
-                harmony.PatchAll();
+                foreach (var type in Assembly.GetExecutingAssembly().GetTypes())
+                {
+                    try
+                    {
+                        harmony.CreateClassProcessor(type).Patch();
+                    }
+                    catch (System.Exception patchEx)
+                    {
+                        Log.LogWarning($"[Harmony] Skipped patch {type.FullName}: {patchEx.Message}");
+                    }
+                }
 
                 Log.LogInfo($"[{PluginName}] Successfully loaded and patched!");
             }
