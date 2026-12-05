@@ -1,125 +1,87 @@
 ﻿using System;
 using System.Collections.Generic;
 using HarmonyLib;
-using UnityEngine;
 
 namespace CompanionSomatic
 {
-    [HarmonyPatch(typeof(CharacterCustomization))]
     public static class NippleGuardPatch
     {
-        private static readonly AccessTools.FieldRef<CharacterCustomization, float> CachedNippleSizeRef =
-            AccessTools.FieldRefAccess<CharacterCustomization, float>("cachedNippleSize");
+        private static readonly Dictionary<CharacterCustomization, Dictionary<string, float>> _savedMorphs =
+            new Dictionary<CharacterCustomization, Dictionary<string, float>>();
 
-        private static readonly AccessTools.FieldRef<CharacterCustomization, float> CachedNippleHeightRef =
-            AccessTools.FieldRefAccess<CharacterCustomization, float>("cachedNippleHeight");
-
-        private static readonly AccessTools.FieldRef<CharacterCustomization, bool> NippleStatsCachedRef =
-            AccessTools.FieldRefAccess<CharacterCustomization, bool>("nippleStatsCached");
-
-        private static readonly AccessTools.FieldRef<CharacterCustomization, float> NippleSizeRef =
-            AccessTools.FieldRefAccess<CharacterCustomization, float>("nippleSize");
-
-        private static readonly AccessTools.FieldRef<CharacterCustomization, float> NippleHeightRef =
-            AccessTools.FieldRefAccess<CharacterCustomization, float>("nippleHeight");
-
-        private struct SavedNippleStats
+        private static bool IsNippleMorphKey(string key)
         {
-            public bool HadCached;
-            public float Size;
-            public float Height;
+            if (string.IsNullOrEmpty(key)) return false;
+            return key.IndexOf("Nipple", StringComparison.OrdinalIgnoreCase) >= 0;
         }
 
-        private static readonly Dictionary<CharacterCustomization, SavedNippleStats> _savedStats =
-            new Dictionary<CharacterCustomization, SavedNippleStats>();
-
-        /// <summary>
-        /// Страховка: если игра ещё не запомнила базовые морфы сосков персонажа до надевания одежды,
-        /// считываем их напрямую из полей или SkinnedMeshRenderer тела.
-        /// </summary>
-        private static void EnsureNippleStatsCached(CharacterCustomization cc)
+        private static Dictionary<string, float> GetMorphsDict(CharacterCustomization cc)
         {
-            if (cc == null || NippleStatsCachedRef(cc)) return;
-
-            float baseSize = NippleSizeRef(cc);
-            float baseHeight = NippleHeightRef(cc);
-
-            if (cc.body != null && cc.body.sharedMesh != null)
-            {
-                int idxSize = cc.body.sharedMesh.GetBlendShapeIndex("PBMNippleSize");
-                if (idxSize < 0) idxSize = cc.body.sharedMesh.GetBlendShapeIndex("NippleSize");
-                if (idxSize >= 0) baseSize = cc.body.GetBlendShapeWeight(idxSize);
-
-                int idxHeight = cc.body.sharedMesh.GetBlendShapeIndex("PBMNippleHeight");
-                if (idxHeight < 0) idxHeight = cc.body.sharedMesh.GetBlendShapeIndex("NippleHeight");
-                if (idxHeight >= 0) baseHeight = cc.body.GetBlendShapeWeight(idxHeight);
-            }
-
-            CachedNippleSizeRef(cc) = baseSize;
-            CachedNippleHeightRef(cc) = baseHeight;
-            NippleStatsCachedRef(cc) = true;
+            if (cc == null) return null;
+            return Traverse.Create(cc).Field("morphsDict").GetValue<Dictionary<string, float>>()
+                ?? Traverse.Create(cc).Field("morphs").GetValue<Dictionary<string, float>>();
         }
 
-        private static readonly System.Reflection.MethodInfo FixNipplesMethod =
-            AccessTools.Method(typeof(CharacterCustomization), "fixNipples");
-
-        [HarmonyPatch("RefreshClothesVisibility")]
-        [HarmonyPostfix]
-        private static void RefreshClothesVisibility_Postfix(CharacterCustomization __instance)
+        [HarmonyPatch(typeof(CharacterCustomization), "RefreshAppearence")]
+        [HarmonyPriority(Priority.Low)]
+        public static class RefreshAppearence_NippleGuard_Patch
         {
-            ClothingStateCache.Invalidate(__instance);
-            if (__instance != null && FixNipplesMethod != null)
+            public static void Prefix(CharacterCustomization __instance)
             {
-                FixNipplesMethod.Invoke(__instance, null);
-            }
-        }
+                var dict = GetMorphsDict(__instance);
+                if (dict == null) return;
 
-        [HarmonyPatch("RefreshAppearence")]
-        [HarmonyPostfix]
-        private static void RefreshAppearence_Postfix(CharacterCustomization __instance)
-        {
-            ClothingStateCache.Invalidate(__instance);
-            if (__instance != null && FixNipplesMethod != null)
-            {
-                FixNipplesMethod.Invoke(__instance, null);
-            }
-        }
+                ClothingStateCache.Invalidate(__instance);
+                if (!ClothingStateCache.IsChestCovered(__instance)) return;
 
-        [HarmonyPatch("fixNipples")]
-        [HarmonyPrefix]
-        private static void FixNipples_Prefix(CharacterCustomization __instance)
-        {
-            if (__instance == null) return;
+                var backup = new Dictionary<string, float>();
+                var keys = new List<string>(dict.Keys);
 
-            EnsureNippleStatsCached(__instance);
-
-            if (ClothingStateCache.IsChestCovered(__instance))
-            {
-                _savedStats[__instance] = new SavedNippleStats
+                for (int i = 0; i < keys.Count; i++)
                 {
-                    HadCached = NippleStatsCachedRef(__instance),
-                    Size = CachedNippleSizeRef(__instance),
-                    Height = CachedNippleHeightRef(__instance)
-                };
+                    string k = keys[i];
+                    if (IsNippleMorphKey(k))
+                    {
+                        float val = dict[k];
+                        if (Math.Abs(val) > 0.001f)
+                        {
+                            backup[k] = val;
+                            dict[k] = 0f;
+                        }
+                    }
+                }
 
-                CachedNippleSizeRef(__instance) = 0f;
-                CachedNippleHeightRef(__instance) = 0f;
-                NippleStatsCachedRef(__instance) = true;
+                if (backup.Count > 0)
+                {
+                    _savedMorphs[__instance] = backup;
+                }
+            }
+
+            public static void Postfix(CharacterCustomization __instance)
+            {
+                var dict = GetMorphsDict(__instance);
+                if (dict == null) return;
+
+                if (_savedMorphs.TryGetValue(__instance, out var backup))
+                {
+                    foreach (var kv in backup)
+                    {
+                        dict[kv.Key] = kv.Value;
+                    }
+                    _savedMorphs.Remove(__instance);
+                }
             }
         }
 
-        [HarmonyPatch("fixNipples")]
-        [HarmonyPostfix]
-        private static void FixNipples_Postfix(CharacterCustomization __instance)
+        [HarmonyPatch(typeof(CharacterCustomization), "RefreshClothesVisibility")]
+        [HarmonyPriority(Priority.Low)]
+        public static class RefreshClothesVisibility_NippleGuard_Patch
         {
-            if (__instance == null) return;
-
-            if (_savedStats.TryGetValue(__instance, out var saved))
+            public static void Postfix(CharacterCustomization __instance)
             {
-                CachedNippleSizeRef(__instance) = saved.Size;
-                CachedNippleHeightRef(__instance) = saved.Height;
-                NippleStatsCachedRef(__instance) = saved.HadCached;
-                _savedStats.Remove(__instance);
+                if (__instance == null) return;
+                ClothingStateCache.Invalidate(__instance);
+                __instance.RefreshAppearence();
             }
         }
     }
