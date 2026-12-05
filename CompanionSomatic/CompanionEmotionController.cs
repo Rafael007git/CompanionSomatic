@@ -1,0 +1,652 @@
+﻿using System;
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace CompanionSomatic
+{
+    [DefaultExecutionOrder(10000)]
+    public class CompanionEmotionController : MonoBehaviour
+    {
+        // Main emotion scales (0..100)
+        public float Embarrassment { get; private set; }
+        public float TargetEmbarrassment { get; private set; }
+        public float Arousal { get; private set; }
+        public float Pain { get; private set; }
+        private float _painDecayDelay;
+
+        // Threshold for the hands-covering idle pose
+        public float CoverThreshold => 55f;
+
+        // References to vanilla game components
+        private CharacterCustomization _customization;
+        private AudioSource _audioSource;
+        private Animator _animator;
+
+        // Key skeletal bones for look calculation
+        private Transform _centerTargetBone; // chestLower or hip
+        private Transform _headBone;
+        private EmotionVfxController _vfxController;
+        private EmotionAudioController _audioController;
+
+        private float _pendingArousalBurst;
+
+        // Facemorph blendshape index
+        private float _sensorTimer;
+
+        // Diagnostic states
+        private bool _isTopNaked;
+        private bool _isBottomNaked;
+        private bool _isLookedAtByCamera;
+        private bool _canSeeCamera;
+        private bool _isCoveringSelf;
+
+        private static readonly HashSet<string> CoreBoneNames = new HashSet<string>
+        {
+            "hip", "pelvis", "abdomenLower", "abdomenUpper", "chestLower", "chestUpper",
+            "neckLower", "neckUpper", "head"
+        };
+
+        // Индексы всех материалов кожи из CharacterCustomization.RefreshAppearence()
+        private static readonly int[] SkinMaterialIndices = { 0, 1, 2, 4, 5, 8, 16, 17, 18, 19, 20 };
+
+        // Параметры процедурного дыхания через блендшейпы
+        private float _breathPhase;
+        private float _baseStomachWeight;
+        private float _baseChestWeight;
+        private bool _breathBaseCaptured;
+
+        // Вспомогательное свойство внутри CompanionEmotionController:
+        private bool IsDisabledForPlayer => _customization != null && _customization._Player != null && (PluginSomatic.IncludePlayerCharacter == null || !PluginSomatic.IncludePlayerCharacter.Value);
+
+        // Advanced lingerie state caching
+        private bool _braHidesPanties;
+
+        // Кэш трансформов костей скелета и выбранный вариант позы ENF
+        private readonly Dictionary<string, Transform> _boneTransforms = new Dictionary<string, Transform>();
+        private readonly FaceExpressions _faceExpressions = new FaceExpressions();
+        private CoverPoseData _assignedCoverPose;
+        private float _coverBlendWeight;
+        private float _standingPoseWeight;
+        private float _stopDelayTimer;
+        private UnityEngine.AI.NavMeshAgent _navAgent;
+        private Rigidbody _rigidbody;
+        private Vector3 _lastPosition;
+        private Patches.CastleWanderTracker _wanderTracker;
+
+        private void Awake()
+        {
+            _customization = GetComponent<CharacterCustomization>();
+        }
+
+        private void Start()
+        {
+            if (_customization == null)
+            {
+                _customization = GetComponent<CharacterCustomization>();
+            }
+            if (_customization == null)
+            {
+                Destroy(this);
+                return;
+            }
+
+            _audioSource = _customization.aud;
+            _animator = _customization.anim;
+            _rigidbody = GetComponent<Rigidbody>();
+            _lastPosition = transform.position;
+
+            _faceExpressions.Initialize(_customization);
+
+            _navAgent = GetComponent<UnityEngine.AI.NavMeshAgent>();
+            CacheAllPoseBones();
+            AssignCoverPoseVariant();
+
+            _vfxController = gameObject.AddComponent<EmotionVfxController>();
+            _vfxController.Initialize(_headBone);
+
+            _audioController = new EmotionAudioController();
+
+            string charKey = GetCharacterKey();
+            if (!string.IsNullOrEmpty(charKey) && PluginSomatic.EmotionMemory.TryGetValue(charKey, out var saved))
+            {
+                Embarrassment = saved.Embarrassment;
+                Arousal = saved.Arousal;
+            }
+
+            bool isMainPlayer = _customization != null && _customization._Player != null;
+            if (!isMainPlayer)
+            {
+                _wanderTracker = GetComponent<Patches.CastleWanderTracker>();
+                if (_wanderTracker == null)
+                {
+                    _wanderTracker = gameObject.AddComponent<Patches.CastleWanderTracker>();
+                }
+            }
+
+            if (_animator != null)
+            {
+                for (int i = 0; i < _animator.layerCount; i++)
+                {
+                    PluginSomatic.Log.LogInfo($"[CompanionEmotions] {gameObject.name} Animator Layer {i}: {_animator.GetLayerName(i)} (Weight: {_animator.GetLayerWeight(i)})");
+                }
+            }
+        }
+
+        private void CacheAllPoseBones()
+        {
+            _boneTransforms.Clear();
+            _headBone = null;
+            _centerTargetBone = null;
+
+            // 1. Самый точный источник в SWPT: список bonesNeedSave прямо на CharacterCustomization
+            if (_customization != null && _customization.bonesNeedSave != null)
+            {
+                foreach (Transform t in _customization.bonesNeedSave)
+                {
+                    if (t == null) continue;
+                    string boneName = t.name;
+
+                    if (PoseLoader.UpperBodyBones.Contains(boneName) || PoseLoader.LowerBodyBones.Contains(boneName))
+                    {
+                        if (!_boneTransforms.ContainsKey(boneName))
+                            _boneTransforms[boneName] = t;
+                    }
+
+                    if (boneName == "head")
+                        _headBone = t;
+                    else if (boneName == "chestLower" || (boneName == "hip" && _centerTargetBone == null))
+                        _centerTargetBone = t;
+                }
+            }
+
+            /* // 2. Запасной вариант (если bonesNeedSave пуст)
+            if (_headBone == null)
+            {
+                foreach (Transform t in GetComponentsInChildren<Transform>(true))
+                {
+                    if (t.GetComponent<Renderer>() != null) continue;
+                    if (t.name == "head") { _headBone = t; break; }
+                }
+            } */
+        }
+
+        public void LogHeadCandidates()
+        {
+            PluginSomatic.Log?.LogInfo($"[EmotionDebug] === Character: {name} | rootPos={transform.position} ===");
+            PluginSomatic.Log?.LogInfo($"[EmotionDebug] Chosen _headBone: {(_headBone != null ? $"{_headBone.name} at {_headBone.position} (parent: {_headBone.parent?.name})" : "NULL")}");
+
+            if (_customization != null && _customization.bonesNeedSave != null)
+            {
+                foreach (var b in _customization.bonesNeedSave)
+                {
+                    if (b != null && b.name.IndexOf("head", System.StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
+                        PluginSomatic.Log?.LogInfo($"[EmotionDebug] [bonesNeedSave] {b.name} | pos={b.position} | active={b.gameObject.activeInHierarchy}");
+                    }
+                }
+            }
+
+            foreach (var t in GetComponentsInChildren<Transform>(true))
+            {
+                if (t.name.IndexOf("head", System.StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    bool hasRenderer = t.GetComponent<Renderer>() != null;
+                    PluginSomatic.Log?.LogInfo($"[EmotionDebug] [Child] {t.name} | pos={t.position} | parent={t.parent?.name} | renderer={hasRenderer} | active={t.gameObject.activeInHierarchy}");
+                }
+            }
+        }
+
+        private void Update()
+        {
+            bool isFreePose = Global.code != null &&
+                  Global.code.uiFreePose != null &&
+                  Global.code.uiFreePose.gameObject.activeInHierarchy;
+
+            if (IsDisabledForPlayer && !isFreePose) return;
+            LoveInteractionInterpreter.FlushPendingImpacts();
+            float dt = Time.deltaTime;
+
+            // Poll sensors 4 times per second to save CPU
+            _sensorTimer += dt;
+            if (_sensorTimer >= 0.25f)
+            {
+                _sensorTimer = 0f;
+                EvaluateSensors();
+            }
+
+            // Universal dampener: high Arousal suppresses Embarrassment growth (up to -75% at peak)
+            float arousalDampener = Mathf.Lerp(1.0f, 0.25f, Arousal / 100f);
+            float effectiveTargetEmb = TargetEmbarrassment * arousalDampener;
+
+            float embSpeed = (effectiveTargetEmb > Embarrassment)
+                ? PluginSomatic.BaseGainSpeed.Value * arousalDampener
+                : PluginSomatic.BaseDecaySpeed.Value;
+
+            Embarrassment = Mathf.MoveTowards(Embarrassment, effectiveTargetEmb, embSpeed * dt);
+
+            // Экспоненциальное затухание Arousal: формирует естественное плато для каждой интенсивности стимула
+            float arousalDecayRate = Mathf.Max(0.4f, Arousal * 0.06f);
+            Arousal = Mathf.MoveTowards(Arousal, 0f, arousalDecayRate * dt);
+
+            // Экспоненциальное затухание Pain (после короткой задержки удержания пика)
+            if (_painDecayDelay > 0f)
+            {
+                _painDecayDelay -= dt;
+            }
+            else if (Pain > 0f)
+            {
+                const float painDecayRate = 0.85f;
+                Pain = Mathf.Lerp(Pain, 0f, 1f - Mathf.Exp(-painDecayRate * dt));
+                if (Pain < 0.1f) Pain = 0f;
+            }
+
+            // Белый список: поза ENF разрешена ТОЛЬКО в обычном режиме прогулки по замку
+            bool isNormalCastleMode = Global.code != null &&
+                                      Global.code.curlocation != null &&
+                                      Global.code.curlocation.locationType == LocationType.home &&
+                                      !Global.code.onGUI &&
+                                      (Global.code.uiFreePose == null || !Global.code.uiFreePose.gameObject.activeInHierarchy) &&
+                                      (Global.code.uiPose == null || !Global.code.uiPose.gameObject.activeInHierarchy);
+
+            bool canPose = isNormalCastleMode &&
+                           _customization.interactingObject == null &&
+                           (_animator == null || (_animator.enabled && _animator.speed > 0.01f));
+
+            bool shouldCover = canPose && (_isTopNaked || _isBottomNaked) && Embarrassment >= CoverThreshold;
+            _isCoveringSelf = shouldCover;
+
+            // Плавный переход веса позы за 0.5 секунды (скорость 2.0/сек)
+            float targetWeight = _isCoveringSelf ? 1.0f : 0.0f;
+            _coverBlendWeight = Mathf.MoveTowards(_coverBlendWeight, targetWeight, 2.0f * dt);
+
+            if (_wanderTracker != null && (PluginSomatic.EnableCastleLifeFix == null || PluginSomatic.EnableCastleLifeFix.Value) &&
+                Global.code != null && !Global.code.onGUI && Global.code.curlocation != null && Global.code.curlocation.locationType == LocationType.home)
+            {
+                _wanderTracker.Tick(Time.deltaTime);
+            }
+
+            if (_vfxController != null)
+            {
+                if (!_vfxController.IsInitialized)
+                {
+                    if (_headBone == null) CacheAllPoseBones();
+                    _vfxController.Initialize(_headBone);
+                }
+
+                bool allowHearts = PluginSomatic.EnableHeartVfx == null || PluginSomatic.EnableHeartVfx.Value;
+                _vfxController.UpdateVfx(Arousal, _pendingArousalBurst, allowHearts);
+                _pendingArousalBurst = 0f;
+            }
+
+            if (_audioController != null)
+            {
+                if (!_audioController.IsInitialized)
+                {
+                    if (_headBone == null) CacheAllPoseBones();
+                    _audioController.Initialize(this, _headBone != null ? _headBone : transform);
+                }
+            }
+
+            string charKey = GetCharacterKey();
+            if (!string.IsNullOrEmpty(charKey))
+            {
+                PluginSomatic.EmotionMemory[charKey] = new PluginSomatic.SavedEmotionState
+                {
+                    Embarrassment = this.Embarrassment,
+                    Arousal = this.Arousal
+                };
+            }
+        }
+
+        private void LateUpdate()
+        {
+            if (IsDisabledForPlayer) return;
+
+            // 1. Обновляем мимику в LateUpdate, чтобы перекрывать ванильный аниматор лица
+            _faceExpressions.UpdateExpressions(Embarrassment, Arousal, Pain);
+
+            // 2. Плавно обновляем декаль румянца на лице, губах и ушах
+            UpdateFaceBlush();
+
+            // 3. Обновляем блеск кожи и частоту дыхания
+            UpdatePhysiology();
+
+            // 4. Обновляем позу ENF
+            UpdateCoverPose();
+        }
+
+        private void UpdateFaceBlush()
+        {
+            if (_customization == null || _customization.body == null) return;
+
+            Material[] mats = _customization.body.materials;
+            if (mats == null || mats.Length <= 4) return;
+
+            // Если лицевая татуировка не надета и загружена наша face_blush.png — ставим её в слот
+            if (_customization.faceTatoos == null && PluginSomatic.BlushTexture != null)
+            {
+                if (mats[1].GetTexture("_MakeUpMask2_RGB") != PluginSomatic.BlushTexture)
+                {
+                    mats[1].SetTexture("_MakeUpMask2_RGB", PluginSomatic.BlushTexture);
+                    mats[2].SetTexture("_MakeUpMask2_RGB", PluginSomatic.BlushTexture);
+                    mats[4].SetTexture("_MakeUpMask2_RGB", PluginSomatic.BlushTexture);
+                }
+            }
+
+            // Плавно меняем прозрачность цвета (от 0 до MaxBlushAlpha) в зависимости от Embarrassment
+            float normalizedEmb = Mathf.Clamp01(Embarrassment / 100f);
+            Color targetColor = PluginSomatic.BlushColorConfig != null ? PluginSomatic.BlushColorConfig.Value : new Color(0.85f, 0.22f, 0.28f, 1f);
+            targetColor.a = normalizedEmb * (PluginSomatic.MaxBlushAlpha != null ? PluginSomatic.MaxBlushAlpha.Value : 0.75f);
+
+            mats[1].SetColor("_Mask2_Rchannel_ColorAmountA", targetColor);
+            mats[2].SetColor("_Mask2_Rchannel_ColorAmountA", targetColor);
+            mats[4].SetColor("_Mask2_Rchannel_ColorAmountA", targetColor);
+        }
+
+        private void UpdatePhysiology()
+        {
+            if (_customization == null || _customization.body == null) return;
+
+            // Общий индекс волнения от 0.0 до 1.0 (максимум из смущения и возбуждения)
+            float stressFactor = Mathf.Clamp01(Mathf.Max(Embarrassment, Arousal) / 100f);
+
+            // 1. Влажный блеск кожи (_SmoothnessDeviate) с гарантированным порогом для сухой кожи
+            Material[] mats = _customization.body.materials;
+            if (mats != null && mats.Length > 20)
+            {
+                float baseGloss = _customization.skinGlossiness;
+                float boost = PluginSomatic.SweatGlossBoost != null ? PluginSomatic.SweatGlossBoost.Value : 0.30f;
+                float minPeak = PluginSomatic.MinPeakSweatGloss != null ? PluginSomatic.MinPeakSweatGloss.Value : 0.12f;
+
+                float peakGloss = Mathf.Max(baseGloss + boost, minPeak);
+                float targetSmoothness = Mathf.Lerp(baseGloss, peakGloss, stressFactor);
+
+                for (int i = 0; i < SkinMaterialIndices.Length; i++)
+                {
+                    int idx = SkinMaterialIndices[i];
+                    if (mats[idx] != null)
+                    {
+                        mats[idx].SetFloat("_SmoothnessDeviate", targetSmoothness);
+                    }
+                }
+            }
+
+            // 2. Непрерывное дыхание через блендшейпы грудной клетки и живота
+            if (Player.code != null)
+            {
+                int stomachIdx = Player.code.stomachDepthIndex;
+                int chestIdx = Player.code.chestWidthIndex;
+
+                // Запоминаем базовый вес блендшейпа из пресета персонажа при первом кадре
+                if (!_breathBaseCaptured && stomachIdx >= 0 && chestIdx >= 0)
+                {
+                    _baseStomachWeight = _customization.body.GetBlendShapeWeight(stomachIdx);
+                    _baseChestWeight = _customization.body.GetBlendShapeWeight(chestIdx);
+                    _breathBaseCaptured = true;
+                }
+
+                if (_breathBaseCaptured)
+                {
+                    // Частота плавно растёт от 1.8 рад/с (покой) до 4.8 рад/с (пик волнения)
+                    float freq = Mathf.Lerp(1.8f, 4.8f, stressFactor);
+                    _breathPhase += Time.deltaTime * freq;
+
+                    // Синусоида вдоха (0..1) и глубина вдоха (от 3 до 12 единиц)
+                    float wave = (Mathf.Sin(_breathPhase) + 1f) * 0.5f;
+                    float amp = Mathf.Lerp(3f, 12f, stressFactor);
+
+                    _customization.body.SetBlendShapeWeight(stomachIdx, _baseStomachWeight + wave * amp);
+                    _customization.body.SetBlendShapeWeight(chestIdx, _baseChestWeight + wave * (amp * 0.8f));
+                }
+            }
+        }
+
+        private void UpdateCoverPose()
+        {
+            if (_coverBlendWeight <= 0.001f || _assignedCoverPose == null)
+            {
+                _lastPosition = transform.position;
+                _standingPoseWeight = 0f;
+                _stopDelayTimer = 0f;
+                return;
+            }
+
+            float dt = Time.deltaTime;
+            float movedDistSq = (transform.position - _lastPosition).sqrMagnitude;
+            _lastPosition = transform.position;
+
+            bool isMoving = movedDistSq > 0.00005f;
+            if (!isMoving && _navAgent != null && _navAgent.enabled)
+            {
+                isMoving = _navAgent.velocity.sqrMagnitude > 0.01f;
+            }
+            if (!isMoving && _customization != null && _customization._Player != null)
+            {
+                isMoving = PMC_Input.forwardHold || PMC_Input.backHold || PMC_Input.leftHold || PMC_Input.rightHold;
+            }
+
+            // Если персонаж движется — взводим таймер ожидания 0.3 сек после остановки
+            if (isMoving)
+            {
+                _stopDelayTimer = 0.3f;
+            }
+            else if (_stopDelayTimer > 0f)
+            {
+                _stopDelayTimer = Mathf.MoveTowards(_stopDelayTimer, 0f, dt);
+            }
+
+            // Ноги и корпус возвращаются в позу только когда движение прекратилось И прошло 0.5 сек
+            bool canApplyStandingPose = !isMoving && _stopDelayTimer <= 0.001f;
+            float targetStandingWeight = canApplyStandingPose ? _coverBlendWeight : 0f;
+            float standBlendSpeed = isMoving ? 8.0f : 2.5f; // Сбрасываем мгновенно при старте бега, возвращаем плавно
+
+            _standingPoseWeight = Mathf.MoveTowards(_standingPoseWeight, targetStandingWeight, standBlendSpeed * dt);
+
+            // Опускаем таз (hip) по высоте из позы, чтобы ступни стояли на полу без левитации
+            if (_standingPoseWeight > 0.001f && _assignedCoverPose.HasHipPosition &&
+                _boneTransforms.TryGetValue("hip", out Transform hipTransform) && hipTransform != null)
+            {
+                hipTransform.localPosition = Vector3.Lerp(
+                    hipTransform.localPosition,
+                    _assignedCoverPose.HipLocalPosition,
+                    _standingPoseWeight
+                );
+            }
+
+            foreach (var kvp in _assignedCoverPose.BoneRotations)
+            {
+                string boneName = kvp.Key;
+                bool isArmBone = PoseLoader.ArmBones.Contains(boneName);
+
+                float weight = isArmBone ? _coverBlendWeight : _standingPoseWeight;
+                if (weight <= 0.001f) continue;
+
+                if (_boneTransforms.TryGetValue(boneName, out Transform boneTransform) && boneTransform != null)
+                {
+                    boneTransform.localRotation = Quaternion.Slerp(
+                        boneTransform.localRotation,
+                        kvp.Value,
+                        weight
+                    );
+                }
+            }
+        }
+
+        private void EvaluateSensors()
+        {
+            // --- VANILLA CLOTHES INITIAL SCAN ---
+            bool armorActive = _customization.armor != null && _customization.armor.gameObject.activeInHierarchy;
+            bool braActive = _customization.bra != null && _customization.bra.gameObject.activeInHierarchy;
+            bool pantiesActive = _customization.panties != null && _customization.panties.gameObject.activeInHierarchy;
+
+            // Reset advanced lingerie flag
+            _braHidesPanties = false;
+
+            // Dynamic check for full-body lingerie (dresses, bodysuits, closed swimsuits)
+            if (braActive)
+            {
+                try
+                {
+                    var itemComp = _customization.bra.GetComponent<Item>();
+                    if (itemComp != null)
+                    {
+                        var appealComp = itemComp.GetAppeal();
+                        if (appealComp != null)
+                        {
+                            // Reads the vanilla flag that automatically hides panties mesh
+                            _braHidesPanties = appealComp.hidePanties;
+                        }
+                    }
+                }
+                catch (Exception)
+                {
+                    // Soft fallback if component structure temporarily fails during outfit swaps
+                    _braHidesPanties = false;
+                }
+            }
+
+            // --- NUDITY DETERMINATION ---
+            if (armorActive)
+            {
+                // Rule 1: Active Armor completely covers BOTH top and bottom zones
+                _isTopNaked = false;
+                _isBottomNaked = false;
+            }
+            else
+            {
+                // Rule 2: Top is naked if NO active Armor AND NO active Bra
+                _isTopNaked = !braActive;
+
+                // Rule 3: Bottom is naked if NO active Armor AND NO active Panties...
+                // EXCEPT when active Bra acts as full-body lingerie (hidePanties == true)
+                _isBottomNaked = !pantiesActive && !_braHidesPanties;
+            }
+
+            bool isNaked = _isTopNaked || _isBottomNaked;
+
+            // --- CAMERA & LOOK SENSORS ---
+            _isLookedAtByCamera = false;
+            _canSeeCamera = false;
+
+            Camera cam = Camera.main;
+            if (cam != null && _centerTargetBone != null)
+            {
+                Vector3 toBody = _centerTargetBone.position - cam.transform.position;
+                float dist = toBody.magnitude;
+
+                if (dist > 0.2f && dist < 6.0f)
+                {
+                    float camDot = Vector3.Dot(cam.transform.forward, toBody.normalized);
+                    _isLookedAtByCamera = camDot > 0.97f;
+
+                    if (_headBone != null)
+                    {
+                        Vector3 toCam = (cam.transform.position - _headBone.position).normalized;
+                        float headDot = Vector3.Dot(_headBone.forward, toCam);
+                        _canSeeCamera = headDot > 0.25f;
+                    }
+                }
+            }
+
+            // --- TARGET CALCULATION ---
+            float target = 0f;
+            if (_isTopNaked) target += 35f;
+            if (_isBottomNaked) target += 40f;
+
+            if (isNaked && _isLookedAtByCamera)
+            {
+                target += _canSeeCamera ? 35f : 5f;
+            }
+
+            TargetEmbarrassment = Mathf.Clamp(target, 0f, 100f);
+        }
+
+        private string GetCharacterKey()
+        {
+            if (_customization == null) return null;
+            if (!string.IsNullOrEmpty(_customization.characterName))
+                return _customization.characterName;
+            return gameObject.name;
+        }
+
+        private void AssignCoverPoseVariant()
+        {
+            if (PoseLoader.CoverPoseVariants.Count == 0) return;
+
+            string key = GetCharacterKey() ?? gameObject.name;
+            int index = Mathf.Abs(key.GetHashCode()) % PoseLoader.CoverPoseVariants.Count;
+            _assignedCoverPose = PoseLoader.CoverPoseVariants[index];
+        }
+
+        public void AddArousal(float amount)
+        {
+            Arousal = Mathf.Clamp(Arousal + amount, 0f, 100f);
+            if (amount > 0f)
+            {
+                _pendingArousalBurst += amount;
+            }
+        }
+
+        public void ApplyPainImpulse(float intensity, ImpactRule rule = null)
+        {
+            bool isFreePose = Global.code != null &&
+                              Global.code.uiFreePose != null &&
+                              Global.code.uiFreePose.gameObject.activeInHierarchy;
+
+            if (IsDisabledForPlayer && !isFreePose) return;
+
+            float clamped = Mathf.Clamp01(intensity);
+
+            // Звук шлепка зависит от реальной физической скорости удара
+            _audioController?.PlaySlap(clamped);
+
+            // Снижение чувствительности при уже высокой боли (защита от каскадного накопления)
+            float painNorm = Mathf.Clamp01(Pain / 100f);
+            float sensitivity = Mathf.Pow(1f - painNorm, 1.5f);
+
+            float basePainDelta = clamped * 45f;
+            float effectivePainDelta = basePainDelta * sensitivity;
+
+            Pain = Mathf.Clamp(Pain + effectivePainDelta, 0f, 100f);
+            _painDecayDelay = 0.6f;
+
+            float embFactor = rule != null ? rule.EmbarrassmentFactor : 0.35f;
+            float arousalGain = rule != null ? rule.ArousalGain : 2.5f;
+
+            Embarrassment = Mathf.Clamp(Embarrassment + effectivePainDelta * embFactor, 0f, 100f);
+            AddArousal(clamped * arousalGain);
+        }
+
+        public void AddEmbarrassmentImpulse(float amount) => Embarrassment = Mathf.Clamp(Embarrassment + amount, 0f, 100f);
+
+        private void OnGUI()
+        {
+            if (!PluginSomatic.ShowDebugOverlay.Value || IsDisabledForPlayer) return;
+
+            Camera cam = Camera.main;
+            if (cam == null || _headBone == null) return;
+            if (Vector3.Distance(cam.transform.position, _headBone.position) > 5f) return;
+
+            Vector3 screenPos = cam.WorldToScreenPoint(_headBone.position + Vector3.up * 0.3f);
+            if (screenPos.z <= 0) return;
+
+            float y = Screen.height - screenPos.y;
+
+            string armorStr = _customization.armor != null ? $"Act:{_customization.armor.gameObject.activeInHierarchy}" : "Null";
+            string braStr = _customization.bra != null ? $"Act:{_customization.bra.gameObject.activeInHierarchy} (HidePanty:{_braHidesPanties})" : "Null";
+            string pantyStr = _customization.panties != null ? $"Act:{_customization.panties.gameObject.activeInHierarchy}" : "Null";
+
+            string aiStr = _wanderTracker != null ? _wanderTracker.DebugStatus : "Player (No AI)";
+
+            string text = $"{gameObject.name}\n" +
+                          $"Emb: {Embarrassment:F1} (Target: {TargetEmbarrassment:F0}) | Arousal: {Arousal:F1} | Pain: {Pain:F1}\n" +
+                          $"Top -> Armor: {armorStr} | Bra: {braStr} => [TopNaked: {_isTopNaked}]\n" +
+                          $"Bot -> Armor: {armorStr} | Panty: {pantyStr} => [BotNaked: {_isBottomNaked}]\n" +
+                          $"CamLook: {_isLookedAtByCamera} | SeesCam: {_canSeeCamera} | Covering: {_isCoveringSelf}\n" +
+                          $"CastleAI: {aiStr}";
+
+            GUI.Box(new Rect(screenPos.x - 280, y - 75, 560, 118), text);
+        }
+
+    }
+}
