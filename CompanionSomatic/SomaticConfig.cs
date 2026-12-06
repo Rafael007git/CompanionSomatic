@@ -150,7 +150,7 @@ namespace CompanionSomatic
                 "Apply Morph74 only when the chest is uncovered to prevent clipping through clothing.");
 
             // Clothing Filters
-            OpenChestOutfitsList = config.Bind("Clothing Filters", "Open Chest Outfits", "",
+            OpenChestOutfitsList = config.Bind("Clothing Filters", "Open Chest Outfits", "Body Harness, Christmas Style Red Corset, Valentina Bra",
                 "Comma-separated item names in armor/bra slots that leave the chest uncovered (for embarrassment, Morph74, and nipple visibility).");
             ButtocksCoveringOutfitsList = config.Bind("Clothing Filters", "Buttocks Covering Outfits", "",
                 "Comma-separated item names (checked across armor, leggings, bra, panties, stockings, suspenders) that cover or block buttocks jiggle on slap. Empty = buttocks exposed by default.");

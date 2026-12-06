@@ -103,6 +103,7 @@
   <ItemGroup>
     <Compile Include="BreastPhysicsModule.cs" />
     <Compile Include="BreastGravityAddon.cs" />
+    <Compile Include="ButtockJiggleModule.cs" />
     <Compile Include="ClothingStateCache.cs" />
     <Compile Include="CompanionEmotionController.cs" />
     <Compile Include="EmotionAudioController.cs" />
