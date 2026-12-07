@@ -12,9 +12,9 @@ namespace CompanionSomatic
         private const string ShapeRUpDown = "CS_Bum_R_UpDown";
         private const string ShapeRSide = "CS_Bum_R_Side";
 
-        private const float MaxVerticalDisplacement = 0.050f;
-        private const float MaxBackDisplacement = 0.030f;
-        private const float MaxLateralDisplacement = 0.040f;
+        private const float MaxVerticalDisplacement = 5f;
+        private const float MaxBackDisplacement = 3f;
+        private const float MaxLateralDisplacement = 4f;
 
         // Точные имена донорских блендшейпов ягодиц и бёдер в меше тела
         public const string MorphGluteSize = "Genesis8Female__mine glute size";
@@ -33,7 +33,7 @@ namespace CompanionSomatic
         {
             public CharacterCustomization Character;
             public Transform Pelvis;
-            public MeshShapeIndices Shapes;
+            public List<MeshShapeIndices> Renderers = new List<MeshShapeIndices>();
 
             // Состояние левой и правой ягодиц по двум осям (UpDown, Side)
             public float LPosY, LVelY, LPosX, LVelX;
@@ -46,7 +46,6 @@ namespace CompanionSomatic
         }
 
         private static bool _initialized;
-        private static readonly Dictionary<int, MeshShapeIndices> _meshCache = new Dictionary<int, MeshShapeIndices>();
         private static readonly Dictionary<int, ButtockOscillator> _oscillators = new Dictionary<int, ButtockOscillator>();
         private static readonly List<int> _inactiveCleanup = new List<int>();
 
@@ -72,12 +71,13 @@ namespace CompanionSomatic
             LoveKinematicBridge.OnDetailedImpactSample -= HandleDetailedImpact;
             foreach (var kvp in _oscillators)
             {
-                if (kvp.Value != null && kvp.Value.Shapes != null && kvp.Value.Shapes.Renderer != null)
+                if (kvp.Value != null)
                 {
                     ResetWeights(kvp.Value);
                 }
             }
             _oscillators.Clear();
+            _initialized = false;
         }
 
         private static void HandleDetailedImpact(
@@ -101,10 +101,10 @@ namespace CompanionSomatic
                 }
 
                 var osc = GetOrCreateOscillator(target);
-                if (osc == null || osc.Shapes == null)
+                if (osc == null || osc.Renderers == null || osc.Renderers.Count == 0)
                 {
                     PluginSomatic.Log?.LogInfo(
-                        $"[ButtockJiggle][Skip] osc={(osc != null)}, shapes={(osc != null && osc.Shapes != null)}, " +
+                        $"[ButtockJiggle][Skip] osc={(osc != null)}, renderers={(osc?.Renderers?.Count ?? 0)}, " +
                         $"body={(target.body != null)}, mesh={(target.body != null && target.body.sharedMesh != null)}"
                     );
                     return;
@@ -174,7 +174,7 @@ namespace CompanionSomatic
             foreach (var kvp in _oscillators)
             {
                 var osc = kvp.Value;
-                if (osc == null || osc.Character == null || osc.Shapes == null || osc.Shapes.Renderer == null)
+                if (osc == null || osc.Character == null || osc.Renderers == null || osc.Renderers.Count == 0)
                 {
                     _inactiveCleanup.Add(kvp.Key);
                     continue;
@@ -221,6 +221,7 @@ namespace CompanionSomatic
                     );
                     osc.PeakWeightL = 0f;
                     osc.PeakWeightR = 0f;
+                    osc.LoggedReadback = false;
 
                     ResetWeights(osc);
                     osc.IsActive = false;
@@ -240,53 +241,61 @@ namespace CompanionSomatic
 
         private static void ApplyWeights(ButtockOscillator osc)
         {
-            var smr = osc.Shapes.Renderer;
-            float wLUp = Mathf.Clamp(osc.LPosY, -MaxWeight, MaxWeight);
-            float wLSide = Mathf.Clamp(osc.LPosX, -MaxWeight, MaxWeight);
-            float wRUp = Mathf.Clamp(osc.RPosY, -MaxWeight, MaxWeight);
-            float wRSide = Mathf.Clamp(osc.RPosX, -MaxWeight, MaxWeight);
+            float wLUp = Mathf.Clamp(osc.LPosY, 0f, MaxWeight);
+            float wLSide = Mathf.Clamp(osc.LPosX, 0f, MaxWeight);
+            float wRUp = Mathf.Clamp(osc.RPosY, 0f, MaxWeight);
+            float wRSide = Mathf.Clamp(osc.RPosX, 0f, MaxWeight);
 
-            smr.SetBlendShapeWeight(osc.Shapes.LUpDown, wLUp);
-            smr.SetBlendShapeWeight(osc.Shapes.LSide, wLSide);
-            smr.SetBlendShapeWeight(osc.Shapes.RUpDown, wRUp);
-            smr.SetBlendShapeWeight(osc.Shapes.RSide, wRSide);
-
-            if (!osc.LoggedReadback && (Mathf.Abs(wLUp) > 5f || Mathf.Abs(wRUp) > 5f))
+            for (int i = 0; i < osc.Renderers.Count; i++)
             {
-                osc.LoggedReadback = true;
-                float actualL = smr.GetBlendShapeWeight(osc.Shapes.LUpDown);
-                float actualR = smr.GetBlendShapeWeight(osc.Shapes.RUpDown);
-                PluginSomatic.Log?.LogInfo(
-                    $"[ButtockJiggle][Readback] smr='{smr.name}' active={smr.gameObject.activeInHierarchy} " +
-                    $"set=({wLUp:F1}, {wRUp:F1}) -> readback=({actualL:F1}, {actualR:F1})"
-                );
+                var s = osc.Renderers[i];
+                if (s == null || s.Renderer == null) continue;
+
+                s.Renderer.SetBlendShapeWeight(s.LUpDown, wLUp);
+                s.Renderer.SetBlendShapeWeight(s.LSide, wLSide);
+                s.Renderer.SetBlendShapeWeight(s.RUpDown, wRUp);
+                s.Renderer.SetBlendShapeWeight(s.RSide, wRSide);
+
+                if (!osc.LoggedReadback && (wLUp > 5f || wRUp > 5f))
+                {
+                    osc.LoggedReadback = true;
+                    float actualL = s.Renderer.GetBlendShapeWeight(s.LUpDown);
+                    float actualR = s.Renderer.GetBlendShapeWeight(s.RUpDown);
+                    PluginSomatic.Log?.LogInfo(
+                        $"[ButtockJiggle][Readback] smr='{s.Renderer.name}' active={s.Renderer.gameObject.activeInHierarchy} " +
+                        $"set=({wLUp:F1}, {wRUp:F1}) -> readback=({actualL:F1}, {actualR:F1})"
+                    );
+                }
             }
         }
 
         private static void ResetWeights(ButtockOscillator osc)
         {
-            osc.LPosY = osc.LVelY = osc.LPosX = osc.LVelX = 0f;
-            osc.RPosY = osc.RVelY = osc.RPosX = osc.RVelX = 0f;
-            ApplyWeights(osc);
-        }
-
-        private static float SoftClampWeight(float raw)
-        {
-            // Мягкое насыщение через гиперболический тангенс, допускает и положительный (вверх/наружу), и отрицательный (вниз/внутрь) ход
-            float normalized = (float)Math.Tanh(raw / MaxWeight);
-            return normalized * MaxWeight;
+            if (osc == null || osc.Renderers == null) return;
+            for (int i = 0; i < osc.Renderers.Count; i++)
+            {
+                var s = osc.Renderers[i];
+                if (s == null || s.Renderer == null) continue;
+                s.Renderer.SetBlendShapeWeight(s.LUpDown, 0f);
+                s.Renderer.SetBlendShapeWeight(s.LSide, 0f);
+                s.Renderer.SetBlendShapeWeight(s.RUpDown, 0f);
+                s.Renderer.SetBlendShapeWeight(s.RSide, 0f);
+            }
+            osc.LPosY = osc.LVelY = 0f;
+            osc.LPosX = osc.LVelX = 0f;
+            osc.RPosY = osc.RVelY = 0f;
+            osc.RPosX = osc.RVelX = 0f;
         }
 
         private static ButtockOscillator GetOrCreateOscillator(CharacterCustomization cc)
         {
+            if (cc == null) return null;
             int id = cc.GetInstanceID();
-            if (_oscillators.TryGetValue(id, out var existing) && existing.Shapes != null && existing.Shapes.Renderer != null)
+
+            if (_oscillators.TryGetValue(id, out var existing) && existing != null && existing.Renderers.Count > 0)
+            {
                 return existing;
-
-            if (cc.body == null || cc.body.sharedMesh == null) return null;
-
-            var shapes = EnsureProceduralShapes(cc.body);
-            if (shapes == null) return null;
+            }
 
             Transform pelvis = null;
             if (cc.bonesNeedSave != null)
@@ -304,9 +313,29 @@ namespace CompanionSomatic
             var osc = new ButtockOscillator
             {
                 Character = cc,
-                Pelvis = pelvis,
-                Shapes = shapes
+                Pelvis = pelvis
             };
+
+            var allSmrs = cc.GetComponentsInChildren<SkinnedMeshRenderer>(false);
+            for (int i = 0; i < allSmrs.Length; i++)
+            {
+                var smr = allSmrs[i];
+                if (smr == null || smr.sharedMesh == null) continue;
+                if (smr.sharedMesh.GetBlendShapeIndex(MorphGluteSize) < 0 &&
+                    smr.sharedMesh.GetBlendShapeIndex(MorphHipSize) < 0) continue;
+
+                var shapes = EnsureProceduralShapes(smr);
+                if (shapes != null)
+                {
+                    osc.Renderers.Add(shapes);
+                    PluginSomatic.Log?.LogInfo(
+                        $"[ButtockJiggle] Attached to active SMR '{smr.name}' on {cc.characterName} (mesh='{smr.sharedMesh.name}', verts={smr.sharedMesh.vertexCount})"
+                    );
+                }
+            }
+
+            if (osc.Renderers.Count == 0) return null;
+
             _oscillators[id] = osc;
             return osc;
         }
@@ -464,15 +493,9 @@ namespace CompanionSomatic
             Vector3[] rUp = new Vector3[vCount];
             Vector3[] rSide = new Vector3[vCount];
 
-            Vector3[] lUpNeg = new Vector3[vCount];
-            Vector3[] lSideNeg = new Vector3[vCount];
-            Vector3[] rUpNeg = new Vector3[vCount];
-            Vector3[] rSideNeg = new Vector3[vCount];
-
             int leftVerts = 0;
             int rightVerts = 0;
 
-            // Векторы смещения в локальном пространстве Bind Pose (под углом ~25° в стороны)
             Vector3 upDir = new Vector3(0f, MaxVerticalDisplacement, -MaxBackDisplacement);
             Vector3 sideDirL = (-axisRight * MaxLateralDisplacement) + new Vector3(0f, MaxVerticalDisplacement * 0.25f, MaxBackDisplacement * 0.6f);
             Vector3 sideDirR = (axisRight * MaxLateralDisplacement) + new Vector3(0f, MaxVerticalDisplacement * 0.25f, MaxBackDisplacement * 0.6f);
@@ -481,7 +504,6 @@ namespace CompanionSomatic
             {
                 Vector3 rel = bindVerts[i] - pelvisOrigin;
                 float x = Vector3.Dot(rel, axisRight);
-                float z = rel.z;
 
                 float weight = 0f;
                 if (sourceShape >= 0)
@@ -495,6 +517,7 @@ namespace CompanionSomatic
                 else
                 {
                     float y = Vector3.Dot(rel, axisUp);
+                    float z = rel.z;
                     Vector3 center = new Vector3(x < 0f ? -0.085f : 0.085f, -0.04f, -0.09f);
                     float d = Vector3.Distance(new Vector3(x, y, z), center);
                     if (d < 0.14f)
@@ -506,7 +529,6 @@ namespace CompanionSomatic
 
                 if (weight <= 0.001f) continue;
 
-                // Плавное затухание к межъягодичной складке (|x| от 0.004м до 0.028м), чтобы не было заломов по центру
                 float centerMask = Mathf.SmoothStep(0.004f, 0.028f, Mathf.Abs(x));
                 float finalW = weight * centerMask;
                 if (finalW <= 0.001f) continue;
@@ -515,20 +537,14 @@ namespace CompanionSomatic
 
                 if (x < 0f)
                 {
-                    Vector3 sideDisp = sideDirL * finalW;
                     lUp[i] = upDisp;
-                    lSide[i] = sideDisp;
-                    lUpNeg[i] = -upDisp;
-                    lSideNeg[i] = -sideDisp;
+                    lSide[i] = sideDirL * finalW;
                     leftVerts++;
                 }
                 else
                 {
-                    Vector3 sideDisp = sideDirR * finalW;
                     rUp[i] = upDisp;
-                    rSide[i] = sideDisp;
-                    rUpNeg[i] = -upDisp;
-                    rSideNeg[i] = -sideDisp;
+                    rSide[i] = sideDirR * finalW;
                     rightVerts++;
                 }
             }
@@ -536,21 +552,16 @@ namespace CompanionSomatic
             Vector3[] zeroNormals = new Vector3[vCount];
             Vector3[] zeroTangents = new Vector3[vCount];
 
-            mesh.AddBlendShapeFrame(ShapeLUpDown, -100f, lUpNeg, zeroNormals, zeroTangents);
+            // Строго по ОДНОМУ фрейму (100f) на каждый блендшейп — так же, как в первой рабочей версии!
             mesh.AddBlendShapeFrame(ShapeLUpDown, 100f, lUp, zeroNormals, zeroTangents);
-
-            mesh.AddBlendShapeFrame(ShapeLSide, -100f, lSideNeg, zeroNormals, zeroTangents);
             mesh.AddBlendShapeFrame(ShapeLSide, 100f, lSide, zeroNormals, zeroTangents);
-
-            mesh.AddBlendShapeFrame(ShapeRUpDown, -100f, rUpNeg, zeroNormals, zeroTangents);
             mesh.AddBlendShapeFrame(ShapeRUpDown, 100f, rUp, zeroNormals, zeroTangents);
-
-            mesh.AddBlendShapeFrame(ShapeRSide, -100f, rSideNeg, zeroNormals, zeroTangents);
             mesh.AddBlendShapeFrame(ShapeRSide, 100f, rSide, zeroNormals, zeroTangents);
+            mesh.UploadMeshData(false);
 
             string foundName = sourceShape >= 0 ? mesh.GetBlendShapeName(sourceShape) : "NONE";
             PluginSomatic.Log?.LogInfo(
-                $"[ButtockJiggle] Built 4 bidirectional BindPose morphs on '{mesh.name}' (donor='{foundName}', L_verts={leftVerts}, R_verts={rightVerts})."
+                $"[ButtockJiggle] Built 4 single-frame BindPose morphs on '{mesh.name}' (donor='{foundName}', L_verts={leftVerts}, R_verts={rightVerts})."
             );
         }
 
