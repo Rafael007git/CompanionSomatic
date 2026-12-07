@@ -300,19 +300,23 @@ namespace CompanionSomatic
 
         private void LateUpdate()
         {
+            // 1. Обновляем процедурную физику отдачи ягодиц при шлепках (1 раз за кадр)
+            UpdateButtockJiggle();
+
             if (IsDisabledForPlayer) return;
 
-            // 1. Обновляем мимику в LateUpdate, чтобы перекрывать ванильный аниматор лица
+            // 2. Обновляем мимику в LateUpdate, чтобы перекрывать ванильный аниматор лица
             _faceExpressions.UpdateExpressions(Embarrassment, Arousal, Pain);
 
-            // 2. Плавно обновляем декаль румянца на лице, губах и ушах
+            // 3. Плавно обновляем декаль румянца на лице, губах и ушах
             UpdateFaceBlush();
 
-            // 3. Обновляем блеск кожи и частоту дыхания
+            // 4. Обновляем блеск кожи и частоту дыхания
             UpdatePhysiology();
 
-            // 4. Обновляем позу ENF
+            // 5. Обновляем позу ENF
             UpdateCoverPose();
+
         }
 
         private void UpdateFaceBlush()
@@ -470,6 +474,16 @@ namespace CompanionSomatic
                     );
                 }
             }
+        }
+
+        private static int _lastButtockJiggleFrame = -1;
+
+        private void UpdateButtockJiggle()
+        {
+            if (_lastButtockJiggleFrame == Time.frameCount) return;
+            _lastButtockJiggleFrame = Time.frameCount;
+
+            ButtockJiggleModule.UpdateAll(Time.deltaTime);
         }
 
         private void EvaluateSensors()

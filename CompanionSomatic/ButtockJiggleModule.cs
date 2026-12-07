@@ -12,9 +12,9 @@ namespace CompanionSomatic
         private const string ShapeRUpDown = "CS_Bum_R_UpDown";
         private const string ShapeRSide = "CS_Bum_R_Side";
 
-        private const float MaxVerticalDisplacement = 0.035f;
-        private const float MaxBackDisplacement = 0.025f;
-        private const float MaxLateralDisplacement = 0.030f;
+        private const float MaxVerticalDisplacement = 0.050f;
+        private const float MaxBackDisplacement = 0.030f;
+        private const float MaxLateralDisplacement = 0.040f;
 
         // Точные имена донорских блендшейпов ягодиц и бёдер в меше тела
         public const string MorphGluteSize = "Genesis8Female__mine glute size";
@@ -39,6 +39,10 @@ namespace CompanionSomatic
             public float LPosY, LVelY, LPosX, LVelX;
             public float RPosY, RVelY, RPosX, RVelX;
             public bool IsActive;
+
+            public float PeakWeightL;
+            public float PeakWeightR;
+            public bool LoggedReadback;
         }
 
         private static bool _initialized;
@@ -50,7 +54,7 @@ namespace CompanionSomatic
         public static bool EnableButtockSlapJiggle = true;
         public static float Stiffness = 190f;       // Жёсткость упругости (частота колебаний)
         public static float Damping = 7.5f;        // Затухание (время успокоения ~0.55 сек)
-        public static float ImpulseScale = 420.0f;  // Амплитуда отклика на шлепок (в единицах веса 0..100)
+        public static float ImpulseScale = 900.0f;  // Амплитуда отклика на шлепок (в единицах веса 0..100)
         public static float MaxWeight = 95f;        // Максимальный вес блендшейпа
 
         public static void Initialize()
@@ -196,6 +200,11 @@ namespace CompanionSomatic
 
                 ApplyWeights(osc);
 
+                float curL = Mathf.Max(Mathf.Abs(osc.LPosY), Mathf.Abs(osc.LPosX));
+                float curR = Mathf.Max(Mathf.Abs(osc.RPosY), Mathf.Abs(osc.RPosX));
+                if (curL > osc.PeakWeightL) osc.PeakWeightL = curL;
+                if (curR > osc.PeakWeightR) osc.PeakWeightR = curR;
+
                 float totalEnergy =
                     Mathf.Abs(osc.LPosY) + Mathf.Abs(osc.LVelY) * 0.05f +
                     Mathf.Abs(osc.LPosX) + Mathf.Abs(osc.LVelX) * 0.05f +
@@ -204,6 +213,15 @@ namespace CompanionSomatic
 
                 if (totalEnergy < 0.02f)
                 {
+                    float peakCmL = (Mathf.Min(osc.PeakWeightL, MaxWeight) / 100f) * MaxVerticalDisplacement * 100f;
+                    float peakCmR = (Mathf.Min(osc.PeakWeightR, MaxWeight) / 100f) * MaxVerticalDisplacement * 100f;
+                    PluginSomatic.Log?.LogInfo(
+                        $"[ButtockJiggle] Wave finished on {osc.Character.characterName}: " +
+                        $"PeakL={osc.PeakWeightL:F1}% (~{peakCmL:F2} cm), PeakR={osc.PeakWeightR:F1}% (~{peakCmR:F2} cm)"
+                    );
+                    osc.PeakWeightL = 0f;
+                    osc.PeakWeightR = 0f;
+
                     ResetWeights(osc);
                     osc.IsActive = false;
                 }
@@ -223,10 +241,26 @@ namespace CompanionSomatic
         private static void ApplyWeights(ButtockOscillator osc)
         {
             var smr = osc.Shapes.Renderer;
-            smr.SetBlendShapeWeight(osc.Shapes.LUpDown, Mathf.Clamp(osc.LPosY, -MaxWeight, MaxWeight));
-            smr.SetBlendShapeWeight(osc.Shapes.LSide, Mathf.Clamp(osc.LPosX, -MaxWeight, MaxWeight));
-            smr.SetBlendShapeWeight(osc.Shapes.RUpDown, Mathf.Clamp(osc.RPosY, -MaxWeight, MaxWeight));
-            smr.SetBlendShapeWeight(osc.Shapes.RSide, Mathf.Clamp(osc.RPosX, -MaxWeight, MaxWeight));
+            float wLUp = Mathf.Clamp(osc.LPosY, -MaxWeight, MaxWeight);
+            float wLSide = Mathf.Clamp(osc.LPosX, -MaxWeight, MaxWeight);
+            float wRUp = Mathf.Clamp(osc.RPosY, -MaxWeight, MaxWeight);
+            float wRSide = Mathf.Clamp(osc.RPosX, -MaxWeight, MaxWeight);
+
+            smr.SetBlendShapeWeight(osc.Shapes.LUpDown, wLUp);
+            smr.SetBlendShapeWeight(osc.Shapes.LSide, wLSide);
+            smr.SetBlendShapeWeight(osc.Shapes.RUpDown, wRUp);
+            smr.SetBlendShapeWeight(osc.Shapes.RSide, wRSide);
+
+            if (!osc.LoggedReadback && (Mathf.Abs(wLUp) > 5f || Mathf.Abs(wRUp) > 5f))
+            {
+                osc.LoggedReadback = true;
+                float actualL = smr.GetBlendShapeWeight(osc.Shapes.LUpDown);
+                float actualR = smr.GetBlendShapeWeight(osc.Shapes.RUpDown);
+                PluginSomatic.Log?.LogInfo(
+                    $"[ButtockJiggle][Readback] smr='{smr.name}' active={smr.gameObject.activeInHierarchy} " +
+                    $"set=({wLUp:F1}, {wRUp:F1}) -> readback=({actualL:F1}, {actualR:F1})"
+                );
+            }
         }
 
         private static void ResetWeights(ButtockOscillator osc)
@@ -310,34 +344,105 @@ namespace CompanionSomatic
             Mesh mesh = smr.sharedMesh;
             int vCount = mesh.vertexCount;
 
-            // Получаем читаемые вершины: напрямую если isReadable, либо через временный BakeMesh
-            Vector3[] verts;
-            if (mesh.isReadable)
+            // 1. Временно обнуляем веса блендшейпов и запекаем меш текущей позы
+            int bsCount = mesh.blendShapeCount;
+            float[] savedWeights = new float[bsCount];
+            for (int b = 0; b < bsCount; b++)
             {
-                verts = mesh.vertices;
+                savedWeights[b] = smr.GetBlendShapeWeight(b);
+                if (savedWeights[b] != 0f) smr.SetBlendShapeWeight(b, 0f);
+            }
+
+            Mesh baked = new Mesh();
+            smr.BakeMesh(baked);
+            Vector3[] posedVerts = baked.vertices;
+
+            for (int b = 0; b < bsCount; b++)
+            {
+                if (savedWeights[b] != 0f) smr.SetBlendShapeWeight(b, savedWeights[b]);
+            }
+            UnityEngine.Object.Destroy(baked);
+
+            // 2. Математически возвращаем вершины из текущей позы в идеальную T-позу (Bind Pose)
+            // через обратные матрицы скиннинга, не трогая живые кости в сцене
+            Vector3[] bindVerts = new Vector3[vCount];
+            Transform[] bones = smr.bones;
+            Matrix4x4[] bindposes = mesh.bindposes;
+            BoneWeight[] weights = mesh.boneWeights;
+
+            bool hasSkinData = bones != null && bindposes != null && weights != null &&
+                               bones.Length == bindposes.Length && weights.Length == vCount;
+
+            if (hasSkinData)
+            {
+                Matrix4x4 smrLocalToWorld = smr.transform.localToWorldMatrix;
+                Matrix4x4[] skinMatrices = new Matrix4x4[bones.Length];
+                for (int b = 0; b < bones.Length; b++)
+                {
+                    skinMatrices[b] = bones[b] != null
+                        ? bones[b].localToWorldMatrix * bindposes[b]
+                        : smrLocalToWorld;
+                }
+
+                for (int i = 0; i < vCount; i++)
+                {
+                    BoneWeight bw = weights[i];
+                    Matrix4x4 m = new Matrix4x4();
+                    if (bw.weight0 > 0f) AccumulateMatrix(ref m, ref skinMatrices[bw.boneIndex0], bw.weight0);
+                    if (bw.weight1 > 0f) AccumulateMatrix(ref m, ref skinMatrices[bw.boneIndex1], bw.weight1);
+                    if (bw.weight2 > 0f) AccumulateMatrix(ref m, ref skinMatrices[bw.boneIndex2], bw.weight2);
+                    if (bw.weight3 > 0f) AccumulateMatrix(ref m, ref skinMatrices[bw.boneIndex3], bw.weight3);
+
+                    Vector3 worldPos = smrLocalToWorld.MultiplyPoint3x4(posedVerts[i]);
+                    bindVerts[i] = m.inverse.MultiplyPoint3x4(worldPos);
+                }
             }
             else
             {
-                Mesh baked = new Mesh();
-                // Временно обнуляем веса, чтобы получить базовую T-позу для симметричного разделения X < 0 / X > 0
-                int bsCount = mesh.blendShapeCount;
-                float[] savedWeights = new float[bsCount];
-                for (int b = 0; b < bsCount; b++)
-                {
-                    savedWeights[b] = smr.GetBlendShapeWeight(b);
-                    if (savedWeights[b] != 0f) smr.SetBlendShapeWeight(b, 0f);
-                }
-
-                smr.BakeMesh(baked);
-                verts = baked.vertices;
-
-                for (int b = 0; b < bsCount; b++)
-                {
-                    if (savedWeights[b] != 0f) smr.SetBlendShapeWeight(b, savedWeights[b]);
-                }
-                UnityEngine.Object.Destroy(baked);
+                bindVerts = posedVerts;
             }
 
+            // 3. Строим строгий локальный базис таза в Bind Pose по реальным костям (pelvis, lThighBend, rThighBend)
+            Vector3 pelvisOrigin = Vector3.zero;
+            Vector3 axisRight = Vector3.right;
+            Vector3 axisUp = Vector3.up;
+            Vector3 axisForward = Vector3.forward;
+
+            if (hasSkinData)
+            {
+                int idxPelvis = -1, idxLThigh = -1, idxRThigh = -1;
+                for (int b = 0; b < bones.Length; b++)
+                {
+                    if (bones[b] == null) continue;
+                    string bName = bones[b].name;
+                    if (bName.EndsWith("pelvis", StringComparison.OrdinalIgnoreCase)) idxPelvis = b;
+                    else if (bName.IndexOf("lThighBend", StringComparison.OrdinalIgnoreCase) >= 0) idxLThigh = b;
+                    else if (bName.IndexOf("rThighBend", StringComparison.OrdinalIgnoreCase) >= 0) idxRThigh = b;
+                }
+
+                if (idxPelvis >= 0)
+                {
+                    Matrix4x4 pBind = bindposes[idxPelvis].inverse;
+                    pelvisOrigin = pBind.MultiplyPoint3x4(Vector3.zero);
+                    axisUp = pBind.MultiplyVector(Vector3.up).normalized;
+                    axisForward = pBind.MultiplyVector(Vector3.forward).normalized;
+                    axisRight = Vector3.Cross(axisUp, axisForward).normalized;
+
+                    if (idxLThigh >= 0 && idxRThigh >= 0)
+                    {
+                        Vector3 lPos = bindposes[idxLThigh].inverse.MultiplyPoint3x4(Vector3.zero);
+                        Vector3 rPos = bindposes[idxRThigh].inverse.MultiplyPoint3x4(Vector3.zero);
+                        Vector3 lr = rPos - lPos;
+                        if (lr.sqrMagnitude > 0.0001f)
+                        {
+                            axisRight = lr.normalized;
+                            axisForward = Vector3.Cross(axisRight, axisUp).normalized;
+                        }
+                    }
+                }
+            }
+
+            // 4. Считываем дельты донорского морфа (Genesis8Female__mine glute size / hip size)
             Vector3[] gluteDelta = new Vector3[vCount];
             Vector3[] dummyN = new Vector3[vCount];
             Vector3[] dummyT = new Vector3[vCount];
@@ -364,23 +469,34 @@ namespace CompanionSomatic
             Vector3[] rUpNeg = new Vector3[vCount];
             Vector3[] rSideNeg = new Vector3[vCount];
 
+            int leftVerts = 0;
+            int rightVerts = 0;
+
+            // Векторы смещения в локальном пространстве Bind Pose (под углом ~25° в стороны)
+            Vector3 upDir = new Vector3(0f, MaxVerticalDisplacement, -MaxBackDisplacement);
+            Vector3 sideDirL = (-axisRight * MaxLateralDisplacement) + new Vector3(0f, MaxVerticalDisplacement * 0.25f, MaxBackDisplacement * 0.6f);
+            Vector3 sideDirR = (axisRight * MaxLateralDisplacement) + new Vector3(0f, MaxVerticalDisplacement * 0.25f, MaxBackDisplacement * 0.6f);
+
             for (int i = 0; i < vCount; i++)
             {
-                Vector3 v = verts[i];
-                float weight = 0f;
+                Vector3 rel = bindVerts[i] - pelvisOrigin;
+                float x = Vector3.Dot(rel, axisRight);
+                float z = rel.z;
 
+                float weight = 0f;
                 if (sourceShape >= 0)
                 {
                     float mag = gluteDelta[i].magnitude;
-                    if (mag > 0.0005f && v.z < 0.02f)
+                    if (mag > 0.0005f)
                     {
                         weight = Mathf.Clamp01(mag / 0.025f);
                     }
                 }
                 else
                 {
-                    Vector3 center = new Vector3(v.x < 0f ? -0.085f : 0.085f, 0.92f, -0.09f);
-                    float d = Vector3.Distance(v, center);
+                    float y = Vector3.Dot(rel, axisUp);
+                    Vector3 center = new Vector3(x < 0f ? -0.085f : 0.085f, -0.04f, -0.09f);
+                    float d = Vector3.Distance(new Vector3(x, y, z), center);
                     if (d < 0.14f)
                     {
                         float t = 1f - (d / 0.14f);
@@ -390,30 +506,36 @@ namespace CompanionSomatic
 
                 if (weight <= 0.001f) continue;
 
-                Vector3 upDisp = new Vector3(0f, MaxVerticalDisplacement, -MaxBackDisplacement) * weight;
-                Vector3 sideDispL = new Vector3(-MaxLateralDisplacement, MaxVerticalDisplacement * 0.22f, MaxBackDisplacement * 0.85f) * weight;
-                Vector3 sideDispR = new Vector3(MaxLateralDisplacement, MaxVerticalDisplacement * 0.22f, MaxBackDisplacement * 0.85f) * weight;
+                // Плавное затухание к межъягодичной складке (|x| от 0.004м до 0.028м), чтобы не было заломов по центру
+                float centerMask = Mathf.SmoothStep(0.004f, 0.028f, Mathf.Abs(x));
+                float finalW = weight * centerMask;
+                if (finalW <= 0.001f) continue;
 
-                if (v.x < -0.002f)
+                Vector3 upDisp = upDir * finalW;
+
+                if (x < 0f)
                 {
+                    Vector3 sideDisp = sideDirL * finalW;
                     lUp[i] = upDisp;
-                    lSide[i] = sideDispL;
+                    lSide[i] = sideDisp;
                     lUpNeg[i] = -upDisp;
-                    lSideNeg[i] = -sideDispL;
+                    lSideNeg[i] = -sideDisp;
+                    leftVerts++;
                 }
-                else if (v.x > 0.002f)
+                else
                 {
+                    Vector3 sideDisp = sideDirR * finalW;
                     rUp[i] = upDisp;
-                    rSide[i] = sideDispR;
+                    rSide[i] = sideDisp;
                     rUpNeg[i] = -upDisp;
-                    rSideNeg[i] = -sideDispR;
+                    rSideNeg[i] = -sideDisp;
+                    rightVerts++;
                 }
             }
 
             Vector3[] zeroNormals = new Vector3[vCount];
             Vector3[] zeroTangents = new Vector3[vCount];
 
-            // В Unity фреймы одного блендшейпа добавляются строго по возрастанию веса: сначала -100f, затем +100f
             mesh.AddBlendShapeFrame(ShapeLUpDown, -100f, lUpNeg, zeroNormals, zeroTangents);
             mesh.AddBlendShapeFrame(ShapeLUpDown, 100f, lUp, zeroNormals, zeroTangents);
 
@@ -428,9 +550,17 @@ namespace CompanionSomatic
 
             string foundName = sourceShape >= 0 ? mesh.GetBlendShapeName(sourceShape) : "NONE";
             PluginSomatic.Log?.LogInfo(
-                $"[ButtockJiggle] Built 4 bidirectional morphs on '{mesh.name}' (readable={mesh.isReadable}, donor='{foundName}', idx={sourceShape})."
+                $"[ButtockJiggle] Built 4 bidirectional BindPose morphs on '{mesh.name}' (donor='{foundName}', L_verts={leftVerts}, R_verts={rightVerts})."
             );
         }
 
+        private static void AccumulateMatrix(ref Matrix4x4 target, ref Matrix4x4 source, float weight)
+        {
+            target.m00 += source.m00 * weight; target.m01 += source.m01 * weight; target.m02 += source.m02 * weight; target.m03 += source.m03 * weight;
+            target.m10 += source.m10 * weight; target.m11 += source.m11 * weight; target.m12 += source.m12 * weight; target.m13 += source.m13 * weight;
+            target.m20 += source.m20 * weight; target.m21 += source.m21 * weight; target.m22 += source.m22 * weight; target.m23 += source.m23 * weight;
+            target.m30 += source.m30 * weight; target.m31 += source.m31 * weight; target.m32 += source.m32 * weight; target.m33 += source.m33 * weight;
+        }
     }
+
 }
