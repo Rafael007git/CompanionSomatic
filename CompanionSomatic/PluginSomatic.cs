@@ -64,6 +64,7 @@ namespace CompanionSomatic
             }
 
             LoveInteractionInterpreter.Initialize();
+            ButtockJiggleModule.Initialize();
         }
 
         private void LoadAssets()
@@ -102,6 +103,7 @@ namespace CompanionSomatic
         private void Update()
         {
             BreastPhysicsModule.UpdatePerFrame();
+            ButtockJiggleModule.UpdateAll(Time.deltaTime);
 
             if (UnityEngine.Input.GetKeyDown(SomaticConfig.ToggleDebugKey.Value))
             {
@@ -112,6 +114,7 @@ namespace CompanionSomatic
 
         private void OnDestroy()
         {
+            ButtockJiggleModule.Shutdown();
             harmony?.UnpatchSelf();
         }
     }

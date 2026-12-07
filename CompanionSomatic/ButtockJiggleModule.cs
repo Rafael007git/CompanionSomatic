@@ -12,6 +12,10 @@ namespace CompanionSomatic
         private const string ShapeRUpDown = "CS_Bum_R_UpDown";
         private const string ShapeRSide = "CS_Bum_R_Side";
 
+        // Точные имена донорских блендшейпов ягодиц и бёдер в меше тела
+        public const string MorphGluteSize = "Genesis8Female__mine glute size";
+        public const string MorphHipSize = "Genesis8Female__mine hip size";
+
         private class MeshShapeIndices
         {
             public SkinnedMeshRenderer Renderer;
@@ -33,22 +37,39 @@ namespace CompanionSomatic
             public bool IsActive;
         }
 
+        private static bool _initialized;
         private static readonly Dictionary<int, MeshShapeIndices> _meshCache = new Dictionary<int, MeshShapeIndices>();
         private static readonly Dictionary<int, ButtockOscillator> _oscillators = new Dictionary<int, ButtockOscillator>();
         private static readonly List<int> _inactiveCleanup = new List<int>();
 
         // Настройки пружины (можно позже вынести в SomaticConfig)
         public static bool EnableButtockSlapJiggle = true;
-        public static float Stiffness = 190f;      // Жёсткость упругости (частота колебаний)
-        public static float Damping = 10.5f;       // Затухание (время успокоения ~0.55 сек)
-        public static float ImpulseScale = 14.0f;  // Амплитуда отклика на шлепок
-        public static float MaxWeight = 85f;       // Максимальный вес блендшейпа
+        public static float Stiffness = 190f;       // Жёсткость упругости (частота колебаний)
+        public static float Damping = 10.5f;        // Затухание (время успокоения ~0.55 сек)
+        public static float ImpulseScale = 420.0f;  // Амплитуда отклика на шлепок (в единицах веса 0..100)
+        public static float MaxWeight = 85f;        // Максимальный вес блендшейпа
 
         public static void Initialize()
         {
+            if (_initialized) return;
+            _initialized = true;
+
             LoveKinematicBridge.OnDetailedImpactSample -= HandleDetailedImpact;
             LoveKinematicBridge.OnDetailedImpactSample += HandleDetailedImpact;
             PluginSomatic.Log?.LogInfo("[ButtockJiggle] Subscribed to LoveKinematicBridge.OnDetailedImpactSample.");
+        }
+
+        public static void Shutdown()
+        {
+            LoveKinematicBridge.OnDetailedImpactSample -= HandleDetailedImpact;
+            foreach (var kvp in _oscillators)
+            {
+                if (kvp.Value != null && kvp.Value.Shapes != null && kvp.Value.Shapes.Renderer != null)
+                {
+                    ResetWeights(kvp.Value);
+                }
+            }
+            _oscillators.Clear();
         }
 
         private static void HandleDetailedImpact(
@@ -60,14 +81,26 @@ namespace CompanionSomatic
             float intensity,
             Vector3 impactVelocity)
         {
+            PluginSomatic.Log?.LogInfo($"[ButtockJiggle][Entry] en={EnableButtockSlapJiggle} tgt={(target != null)} z='{targetZone}' sub='{exactSubZone}' int={intensity:F2}");
+
             if (!EnableButtockSlapJiggle || target == null || intensity <= 0.01f) return;
             if (targetZone != "Pelvis" && targetZone != "Thighs") return;
 
-            // Срабатывает только если ягодицы открыты
-            if (!ClothingStateCache.AreButtocksExposed(target)) return;
+            if (!ClothingStateCache.AreButtocksExposed(target))
+            {
+                PluginSomatic.Log?.LogInfo($"[ButtockJiggle][Skip] Buttocks not exposed for {target.characterName}");
+                return;
+            }
 
             var osc = GetOrCreateOscillator(target);
-            if (osc == null || osc.Shapes == null) return;
+            if (osc == null || osc.Shapes == null)
+            {
+                PluginSomatic.Log?.LogInfo(
+                    $"[ButtockJiggle][Skip] osc={(osc != null)}, shapes={(osc != null && osc.Shapes != null)}, " +
+                    $"body={(target.body != null)}, mesh={(target.body != null && target.body.sharedMesh != null)}"
+                );
+                return;
+            }
 
             bool isLeft = exactSubZone == "LeftPelvis" || exactSubZone == "LeftThigh";
             if (exactSubZone == "Pelvis" && source != null)
@@ -113,6 +146,11 @@ namespace CompanionSomatic
             }
 
             osc.IsActive = true;
+
+            PluginSomatic.Log?.LogInfo(
+                $"[ButtockJiggle] Impulse applied to {target.characterName} ({(isLeft ? "Left" : "Right")}): " +
+                $"intensity={intensity:F2}, vY={vY:F1}, vX={vX:F1}"
+            );
         }
 
         public static void UpdateAll(float dt)
@@ -215,7 +253,7 @@ namespace CompanionSomatic
             Transform pelvis = null;
             if (cc.bonesNeedSave != null)
             {
-                for (int i = 0; i < cc.bonesNeedSave.Length; i++)
+                for (int i = 0; i < cc.bonesNeedSave.Count; i++)
                 {
                     if (cc.bonesNeedSave[i] != null && cc.bonesNeedSave[i].name.EndsWith("pelvis"))
                     {
@@ -264,6 +302,7 @@ namespace CompanionSomatic
             _meshCache[meshId] = indices;
             return indices;
         }
+
         private static void BuildBlendShapesOnMesh(Mesh mesh)
         {
             int vCount = mesh.vertexCount;
@@ -272,17 +311,11 @@ namespace CompanionSomatic
             Vector3[] gluteDelta = new Vector3[vCount];
             Vector3[] dummyN = new Vector3[vCount];
             Vector3[] dummyT = new Vector3[vCount];
-            // Ищем родной морф ягодиц (Glute / Butt / Hip), чтобы использовать его анатомическую маску вершин
-            int sourceShape = -1;
-            for (int i = 0; i < mesh.blendShapeCount; i++)
+            // Точный поиск донорского морфа ягодиц по известным именам в меше тела
+            int sourceShape = mesh.GetBlendShapeIndex(MorphGluteSize);
+            if (sourceShape < 0)
             {
-                string sName = mesh.GetBlendShapeName(i);
-                if (sName.IndexOf("Glute", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                sName.IndexOf("Butt", StringComparison.OrdinalIgnoreCase) >= 0)
-                {
-                    sourceShape = i;
-                    break;
-                }
+                sourceShape = mesh.GetBlendShapeIndex(MorphHipSize);
             }
             if (sourceShape >= 0)
             {
@@ -341,7 +374,12 @@ namespace CompanionSomatic
             mesh.AddBlendShapeFrame(ShapeLSide, 100f, lSide, zeroNormals, zeroTangents);
             mesh.AddBlendShapeFrame(ShapeRUpDown, 100f, rUp, zeroNormals, zeroTangents);
             mesh.AddBlendShapeFrame(ShapeRSide, 100f, rSide, zeroNormals, zeroTangents);
-            PluginSomatic.Log?.LogInfo($"[ButtockJiggle] Added 4 procedural slap blendshapes to mesh '{mesh.name}' (sourceShape={sourceShape}).");
+            string foundName = sourceShape >= 0 ? mesh.GetBlendShapeName(sourceShape) : "NONE (fallback mask)";
+            PluginSomatic.Log?.LogInfo(
+                $"[ButtockJiggle] Morphs ready on '{mesh.name}': donor='{foundName}' (idx={sourceShape}), " +
+                $"new indices=[{mesh.GetBlendShapeIndex(ShapeLUpDown)}, {mesh.GetBlendShapeIndex(ShapeLSide)}, " +
+                $"{mesh.GetBlendShapeIndex(ShapeRUpDown)}, {mesh.GetBlendShapeIndex(ShapeRSide)}]"
+            );
         }
     }
 }
