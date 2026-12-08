@@ -231,7 +231,7 @@ namespace CompanionSomatic
                 PainMultiplier = 0.8f,
                 EmbarrassmentFactor = 0.30f,
                 ArousalGain = 2.5f,
-                BlushGain = 22f
+                BlushGain = 35f
             });
 
             AddImpactRule(new ImpactRule
@@ -241,7 +241,7 @@ namespace CompanionSomatic
                 PainMultiplier = 1.2f,
                 EmbarrassmentFactor = 0.40f,
                 ArousalGain = 0.6f,
-                BlushGain = 25f
+                BlushGain = 40f
             });
 
             AddImpactRule(new ImpactRule
@@ -251,7 +251,7 @@ namespace CompanionSomatic
                 PainMultiplier = 0.9f,
                 EmbarrassmentFactor = 0.25f,
                 ArousalGain = 0.8f,
-                BlushGain = 15f
+                BlushGain = 0f
             });
 
             AddImpactRule(new ImpactRule

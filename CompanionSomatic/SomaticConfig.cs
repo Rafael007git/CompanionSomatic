@@ -21,6 +21,13 @@ namespace CompanionSomatic
         public static ConfigEntry<float> SweatGlossBoost;
         public static ConfigEntry<float> MinPeakSweatGloss;
 
+        // === Покраснение тела от шлепков (Body Blush) ===
+        public static ConfigEntry<bool> EnableBodyBlush;
+        public static ConfigEntry<Color> BodyBlushColor;
+        public static ConfigEntry<float> MaxBodyBlushAlpha;
+        public static ConfigEntry<float> BodyBlushRiseDuration;
+        public static ConfigEntry<float> BodyBlushCooldownDuration;
+
         // === VFX (Сердечки) ===
         public static ConfigEntry<bool> EnableHeartVfx;
         public static ConfigEntry<float> HeartVfxMinArousal;
@@ -89,6 +96,18 @@ namespace CompanionSomatic
                 "Additional skin smoothness added at 100% emotional stress.");
             MinPeakSweatGloss = config.Bind("Visual Settings", "Min Peak Sweat Gloss", 0.12f,
                 "Minimum target skin smoothness at 100% stress.");
+
+            // Body Blush (Slap Marks & Flush)
+            EnableBodyBlush = config.Bind("Visual Settings", "Enable Body Blush", true,
+                "Enable gradual skin redness on chest/buttocks after physical impacts.");
+            BodyBlushColor = config.Bind("Visual Settings", "Body Blush Color", new Color(0.76f, 0.16f, 0.22f, 1f),
+                "Tint color for body slap redness.");
+            MaxBodyBlushAlpha = config.Bind("Visual Settings", "Max Body Blush Alpha", 0.95f,
+                "Maximum alpha transparency (0.0 to 1.0) of body redness at peak.");
+            BodyBlushRiseDuration = config.Bind("Visual Settings", "Body Blush Rise Seconds", 4.0f,
+                "Time in seconds for skin redness to bloom after an impact (test default: 4s; realistic: 10-15s).");
+            BodyBlushCooldownDuration = config.Bind("Visual Settings", "Body Blush Cooldown Seconds", 45.0f,
+                "Time in seconds for body redness to completely fade away (test default: 45s; realistic: 300-900s).");
 
             // Hearts VFX
             EnableHeartVfx = config.Bind("Visual Settings", "Enable Arousal Hearts VFX", true,

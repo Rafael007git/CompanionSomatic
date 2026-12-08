@@ -32,6 +32,9 @@ namespace CompanionSomatic
             new Dictionary<string, SavedEmotionState>();
 
         public static Texture2D BlushTexture;
+        public static Texture2D BodyBlushTopTexture;
+        public static Texture2D BodyBlushBottomTexture;
+        public static Texture2D BodyBlushBothTexture;
 
         private void Awake()
         {
@@ -84,20 +87,32 @@ namespace CompanionSomatic
             if (!Directory.Exists(texturesFolder))
                 Directory.CreateDirectory(texturesFolder);
 
-            string blushPath = Path.Combine(texturesFolder, "face_blush.png");
-            if (File.Exists(blushPath))
-            {
-                BlushTexture = new Texture2D(2, 2, TextureFormat.RGBA32, false);
-                BlushTexture.LoadImage(File.ReadAllBytes(blushPath));
-                Log.LogInfo($"[{PluginName}] Successfully loaded face_blush.png from: {blushPath}");
-            }
-            else
-            {
-                Log.LogWarning($"[{PluginName}] face_blush.png not found at: {blushPath}");
-            }
+            BlushTexture = LoadTextureAsset(texturesFolder, "face_blush.png", isRequired: true);
+            BodyBlushTopTexture = LoadTextureAsset(texturesFolder, "body_blush_top.png", isRequired: false);
+            BodyBlushBottomTexture = LoadTextureAsset(texturesFolder, "body_blush_bottom.png", isRequired: false);
+            BodyBlushBothTexture = LoadTextureAsset(texturesFolder, "body_blush_both.png", isRequired: false);
 
             PoseLoader.LoadAllCoverPoses(posesFolder);
             EmotionVfxAssets.LoadAll(modFolder);
+        }
+
+        private Texture2D LoadTextureAsset(string texturesFolder, string fileName, bool isRequired)
+        {
+            string fullPath = Path.Combine(texturesFolder, fileName);
+            if (File.Exists(fullPath))
+            {
+                var tex = new Texture2D(2, 2, TextureFormat.RGBA32, false);
+                tex.LoadImage(File.ReadAllBytes(fullPath));
+                Log.LogInfo($"[{PluginName}] Successfully loaded {fileName} from: {fullPath}");
+                return tex;
+            }
+
+            if (isRequired)
+                Log.LogWarning($"[{PluginName}] {fileName} not found at: {fullPath}");
+            else
+                Log.LogInfo($"[{PluginName}] Optional texture {fileName} not found at: {fullPath}");
+
+            return null;
         }
 
         private void Update()

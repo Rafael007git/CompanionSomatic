@@ -63,6 +63,17 @@ namespace CompanionSomatic
         private float _baseChestWeight;
         private bool _breathBaseCaptured;
 
+        // Body blush
+        private float _topFlushPending;
+        private float _topFlushCurrent;
+        private float _bottomFlushPending;
+        private float _bottomFlushCurrent;
+        private Texture2D _activeBodyBlushTex;
+
+        private bool _hasSavedTorsoTattoo;
+        private Texture _savedTorsoTattooTex;
+        private Color _savedTorsoTattooColor;
+
         // Вспомогательное свойство внутри CompanionEmotionController:
         private bool IsDisabledForPlayer => _customization != null && _customization._Player != null && (SomaticConfig.IncludePlayerCharacter == null || !SomaticConfig.IncludePlayerCharacter.Value);
 
@@ -319,10 +330,13 @@ namespace CompanionSomatic
             // 3. Плавно обновляем декаль румянца на лице, губах и ушах
             UpdateFaceBlush();
 
-            // 4. Обновляем блеск кожи и частоту дыхания
+            // 4. Плавно обновляем покраснение тела (грудь / таз) от шлепков
+            UpdateBodyBlush();
+
+            // 5. Обновляем блеск кожи и частоту дыхания
             UpdatePhysiology();
 
-            // 5. Обновляем позу ENF
+            // 6. Обновляем позу ENF
             UpdateCoverPose();
 
         }
@@ -353,6 +367,108 @@ namespace CompanionSomatic
             mats[1].SetColor("_Mask2_Rchannel_ColorAmountA", targetColor);
             mats[2].SetColor("_Mask2_Rchannel_ColorAmountA", targetColor);
             mats[4].SetColor("_Mask2_Rchannel_ColorAmountA", targetColor);
+        }
+
+        private void UpdateBodyBlush()
+        {
+            if (_customization == null || _customization.body == null) return;
+            if (SomaticConfig.EnableBodyBlush != null && !SomaticConfig.EnableBodyBlush.Value) return;
+
+            Material[] mats = _customization.body.materials;
+            if (mats == null || mats.Length == 0 || mats[0] == null) return;
+            Material bodyMat = mats[0];
+
+            float dt = Time.deltaTime;
+            float riseDur = Mathf.Max(0.2f, SomaticConfig.BodyBlushRiseDuration != null ? SomaticConfig.BodyBlushRiseDuration.Value : 4.0f);
+            float coolDur = Mathf.Max(1.0f, SomaticConfig.BodyBlushCooldownDuration != null ? SomaticConfig.BodyBlushCooldownDuration.Value : 45.0f);
+
+            float riseRate = 1.0f / riseDur;
+            float coolRate = 1.0f / coolDur;
+
+            // 1. Плавный разгон из накопленного импульса в видимое покраснение
+            if (_topFlushPending > 0f)
+            {
+                float step = Mathf.Min(_topFlushPending, riseRate * dt);
+                _topFlushPending -= step;
+                _topFlushCurrent = Mathf.Clamp01(_topFlushCurrent + step);
+            }
+            else if (_topFlushCurrent > 0f)
+            {
+                _topFlushCurrent = Mathf.MoveTowards(_topFlushCurrent, 0f, coolRate * dt);
+            }
+
+            if (_bottomFlushPending > 0f)
+            {
+                float step = Mathf.Min(_bottomFlushPending, riseRate * dt);
+                _bottomFlushPending -= step;
+                _bottomFlushCurrent = Mathf.Clamp01(_bottomFlushCurrent + step);
+            }
+            else if (_bottomFlushCurrent > 0f)
+            {
+                _bottomFlushCurrent = Mathf.MoveTowards(_bottomFlushCurrent, 0f, coolRate * dt);
+            }
+
+            float peakFlush = Mathf.Max(_topFlushCurrent, _bottomFlushCurrent);
+
+            // 2. Если покраснение полностью остыло — возвращаем исходную татуировку торса
+            if (peakFlush <= 0.002f)
+            {
+                if (_hasSavedTorsoTattoo)
+                {
+                    bodyMat.SetTexture("_MakeUpMask2_RGB", _savedTorsoTattooTex);
+                    bodyMat.SetColor("_Mask2_Rchannel_ColorAmountA", _savedTorsoTattooColor);
+                    _hasSavedTorsoTattoo = false;
+                    _savedTorsoTattooTex = null;
+                }
+                _activeBodyBlushTex = null;
+                return;
+            }
+
+            // 3. Сохраняем исходную татуировку торса перед первой подменой
+            if (!_hasSavedTorsoTattoo)
+            {
+                _savedTorsoTattooTex = bodyMat.GetTexture("_MakeUpMask2_RGB");
+                _savedTorsoTattooColor = bodyMat.GetColor("_Mask2_Rchannel_ColorAmountA");
+                _hasSavedTorsoTattoo = true;
+            }
+
+            Color targetColor = SomaticConfig.BodyBlushColor != null
+                ? SomaticConfig.BodyBlushColor.Value
+                : new Color(0.78f, 0.14f, 0.18f, 1f);
+            float maxAlpha = SomaticConfig.MaxBodyBlushAlpha != null ? SomaticConfig.MaxBodyBlushAlpha.Value : 0.85f;
+            targetColor.a = peakFlush * maxAlpha;
+
+            // 4. Переключение между top / bottom / both с гистерезисом
+            Texture2D desiredTex = _activeBodyBlushTex;
+            const float bothEnterThreshold = 0.18f;
+            const float bothExitThreshold = 0.10f;
+
+            if (_activeBodyBlushTex == PluginSomatic.BodyBlushBothTexture)
+            {
+                if (_topFlushCurrent < bothExitThreshold && _bottomFlushCurrent >= bothExitThreshold)
+                    desiredTex = PluginSomatic.BodyBlushBottomTexture;
+                else if (_bottomFlushCurrent < bothExitThreshold && _topFlushCurrent >= bothExitThreshold)
+                    desiredTex = PluginSomatic.BodyBlushTopTexture;
+            }
+            else
+            {
+                if (_topFlushCurrent >= bothEnterThreshold && _bottomFlushCurrent >= bothEnterThreshold && PluginSomatic.BodyBlushBothTexture != null)
+                    desiredTex = PluginSomatic.BodyBlushBothTexture;
+                else if (_topFlushCurrent >= _bottomFlushCurrent && PluginSomatic.BodyBlushTopTexture != null)
+                    desiredTex = PluginSomatic.BodyBlushTopTexture;
+                else if (PluginSomatic.BodyBlushBottomTexture != null)
+                    desiredTex = PluginSomatic.BodyBlushBottomTexture;
+            }
+
+            if (desiredTex != null)
+            {
+                if (desiredTex != _activeBodyBlushTex || bodyMat.GetTexture("_MakeUpMask2_RGB") != desiredTex)
+                {
+                    _activeBodyBlushTex = desiredTex;
+                    bodyMat.SetTexture("_MakeUpMask2_RGB", desiredTex);
+                }
+                bodyMat.SetColor("_Mask2_Rchannel_ColorAmountA", targetColor);
+            }
         }
 
         private void UpdatePhysiology()
@@ -597,6 +713,21 @@ namespace CompanionSomatic
 
             Embarrassment = Mathf.Clamp(Embarrassment + effectivePainDelta * embFactor, 0f, 100f);
             AddArousal(clamped * arousalGain);
+
+            // Локальный прилив крови (покраснение кожи) в зоне удара
+            float blushGain = rule != null ? rule.BlushGain : 25f;
+            if (blushGain > 0f && rule != null)
+            {
+                float gain = clamped * (blushGain / 100f);
+                if (rule.TargetZone == "Pectorals")
+                {
+                    _topFlushPending = Mathf.Clamp01(_topFlushPending + gain);
+                }
+                else if (rule.TargetZone == "Pelvis" || rule.TargetZone == "Thighs")
+                {
+                    _bottomFlushPending = Mathf.Clamp01(_bottomFlushPending + gain);
+                }
+            }
         }
 
         private void UpdateNippleArousal()
