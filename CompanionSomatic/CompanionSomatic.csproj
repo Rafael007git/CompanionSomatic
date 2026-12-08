@@ -101,6 +101,7 @@
     </Reference>
   </ItemGroup>
   <ItemGroup>
+    <Compile Include="BodyMorphCatalog.cs" />
     <Compile Include="BreastPhysicsModule.cs" />
     <Compile Include="BreastGravityAddon.cs" />
     <Compile Include="ButtockJiggleModule.cs" />

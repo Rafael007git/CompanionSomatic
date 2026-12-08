@@ -33,6 +33,14 @@ namespace CompanionSomatic
         // Facemorph blendshape index
         private float _sensorTimer;
 
+        // Nipples size change
+        private int _idxNipplesLarge = -2; // -2 = ещё не искали, -1 = не найден
+        private int _idxNipplesDepth = -2;
+        private Mesh _cachedBodyMesh;
+
+        private float _appliedNipplesLargeDelta;
+        private float _appliedNipplesDepthDelta;
+
         // Diagnostic states
         private bool _isTopNaked;
         private bool _isBottomNaked;
@@ -403,6 +411,8 @@ namespace CompanionSomatic
                     _customization.body.SetBlendShapeWeight(chestIdx, _baseChestWeight + wave * (amp * 0.8f));
                 }
             }
+
+            UpdateNippleArousal();
         }
 
         private void UpdateCoverPose()
@@ -587,6 +597,54 @@ namespace CompanionSomatic
 
             Embarrassment = Mathf.Clamp(Embarrassment + effectivePainDelta * embFactor, 0f, 100f);
             AddArousal(clamped * arousalGain);
+        }
+
+        private void UpdateNippleArousal()
+        {
+            if (_customization == null || _customization.body == null || _customization.body.sharedMesh == null)
+                return;
+
+            SkinnedMeshRenderer smr = _customization.body;
+            Mesh mesh = smr.sharedMesh;
+
+            // Переинициализируем индексы, если меш сменился
+            if (_cachedBodyMesh != mesh)
+            {
+                _cachedBodyMesh = mesh;
+                _idxNipplesLarge = mesh.GetBlendShapeIndex(BodyMorphCatalog.NipplesLarge);
+                _idxNipplesDepth = mesh.GetBlendShapeIndex(BodyMorphCatalog.NipplesDepth);
+                _appliedNipplesLargeDelta = 0f;
+                _appliedNipplesDepthDelta = 0f;
+            }
+
+            float arousalRatio = Mathf.Clamp01(Arousal / 100f);
+            float targetLargeDelta = arousalRatio * 25f;
+            float targetDepthDelta = arousalRatio * 50f;
+
+            // Плавный отклик (~8 единиц/сек при росте, ~4 единиц/сек при спаде возбуждения)
+            float speedLarge = targetLargeDelta >= _appliedNipplesLargeDelta ? 6f : 3f;
+            float speedDepth = targetDepthDelta >= _appliedNipplesDepthDelta ? 12f : 6f;
+
+            float nextLargeDelta = Mathf.MoveTowards(_appliedNipplesLargeDelta, targetLargeDelta, speedLarge * Time.deltaTime);
+            float nextDepthDelta = Mathf.MoveTowards(_appliedNipplesDepthDelta, targetDepthDelta, speedDepth * Time.deltaTime);
+
+            if (_idxNipplesLarge >= 0 && Mathf.Abs(nextLargeDelta - _appliedNipplesLargeDelta) > 0.001f)
+            {
+                float current = smr.GetBlendShapeWeight(_idxNipplesLarge);
+                float baseWeight = current - _appliedNipplesLargeDelta;
+                float finalWeight = Mathf.Clamp(baseWeight + nextLargeDelta, 0f, 100f);
+                smr.SetBlendShapeWeight(_idxNipplesLarge, finalWeight);
+                _appliedNipplesLargeDelta = finalWeight - baseWeight;
+            }
+
+            if (_idxNipplesDepth >= 0 && Mathf.Abs(nextDepthDelta - _appliedNipplesDepthDelta) > 0.001f)
+            {
+                float current = smr.GetBlendShapeWeight(_idxNipplesDepth);
+                float baseWeight = current - _appliedNipplesDepthDelta;
+                float finalWeight = Mathf.Clamp(baseWeight + nextDepthDelta, 0f, 100f);
+                smr.SetBlendShapeWeight(_idxNipplesDepth, finalWeight);
+                _appliedNipplesDepthDelta = finalWeight - baseWeight;
+            }
         }
 
         public void AddEmbarrassmentImpulse(float amount) => Embarrassment = Mathf.Clamp(Embarrassment + amount, 0f, 100f);
