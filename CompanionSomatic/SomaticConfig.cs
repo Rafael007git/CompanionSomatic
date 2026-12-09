@@ -43,6 +43,10 @@ namespace CompanionSomatic
         // === Физика груди (DuckType.Jiggle) ===
         public static ConfigEntry<bool> EnableBreastPhysics;
         public static ConfigEntry<int> BreastUpdateMode;
+        
+        // === Физика груди при касаниях и шлепках ===
+        public static ConfigEntry<float> BreastCaressCoupling;
+        public static ConfigEntry<float> BreastImpactCoupling;
 
         // === Гравитация груди и Morph74 ===
         public static ConfigEntry<bool> EnableGravityAddon;
@@ -136,6 +140,11 @@ namespace CompanionSomatic
                 "Enable custom breast jiggle sliders and physics.");
             BreastUpdateMode = config.Bind("Breast Physics", "Update Mode", 0,
                 "0 = Auto, 1 = Per Frame, 2 = Post Frame, 3 = On Physics Update");
+            BreastCaressCoupling = config.Bind("Breast Physics", "Caress Velocity Coupling", 0.35f,
+                "How strongly gentle caressing hands pull the breast Jiggle bone along (0.0 = off, 0.35 = soft, 0.8 = strong).");
+            BreastImpactCoupling = config.Bind("Breast Physics", "Impact Velocity Coupling", 1.15f,
+                "How strongly physical slaps/impacts transfer velocity to the breast Jiggle bone.");
+
 
             // Gravity Addon & Morph 74
             EnableGravityAddon = config.Bind("GravityAddon", "EnableAddon", true,

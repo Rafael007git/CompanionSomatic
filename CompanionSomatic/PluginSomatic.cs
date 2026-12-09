@@ -68,6 +68,7 @@ namespace CompanionSomatic
 
             LoveInteractionInterpreter.Initialize();
             ButtockJiggleModule.Initialize();
+            BreastPhysicsModule.InitializeKinematicReactions();
         }
 
         private void LoadAssets()
