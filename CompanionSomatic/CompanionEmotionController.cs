@@ -70,6 +70,10 @@ namespace CompanionSomatic
         private float _bottomFlushCurrent;
         private Texture2D _activeBodyBlushTex;
 
+        // Сохранение татуировок
+        private bool _hasSavedFaceTattoo;
+        private Texture _savedFaceTattooTex;
+        private Color _savedFaceTattooColor;
         private bool _hasSavedTorsoTattoo;
         private Texture _savedTorsoTattooTex;
         private Color _savedTorsoTattooColor;
@@ -341,6 +345,19 @@ namespace CompanionSomatic
 
         }
 
+        private Color GetSkinAdaptedTint(Color baseColor, float alpha)
+        {
+            Color skinTint = _customization != null ? _customization.skinColor : Color.white;
+            float skinLuma = Mathf.Clamp(skinTint.grayscale, 0.20f, 1.0f);
+
+            return new Color(
+                baseColor.r * Mathf.Lerp(0.32f, 1.0f, skinLuma),
+                baseColor.g * Mathf.Lerp(0.12f, 1.0f, skinLuma),
+                baseColor.b * Mathf.Lerp(0.18f, 1.0f, skinLuma),
+                alpha
+            );
+        }
+
         private void UpdateFaceBlush()
         {
             if (_customization == null || _customization.body == null) return;
@@ -359,10 +376,14 @@ namespace CompanionSomatic
                 }
             }
 
-            // Плавно меняем прозрачность цвета (от 0 до MaxBlushAlpha) в зависимости от Embarrassment
+            // Плавно меняем прозрачность и оттенок с учётом тона кожи персонажа
             float normalizedEmb = Mathf.Clamp01(Embarrassment / 100f);
-            Color targetColor = SomaticConfig.BlushColorConfig != null ? SomaticConfig.BlushColorConfig.Value : new Color(0.85f, 0.22f, 0.28f, 1f);
-            targetColor.a = normalizedEmb * (SomaticConfig.MaxBlushAlpha != null ? SomaticConfig.MaxBlushAlpha.Value : 0.75f);
+            Color baseColor = SomaticConfig.BlushColorConfig != null
+                ? SomaticConfig.BlushColorConfig.Value
+                : new Color(0.85f, 0.22f, 0.28f, 1f);
+            float alpha = normalizedEmb * (SomaticConfig.MaxBlushAlpha != null ? SomaticConfig.MaxBlushAlpha.Value : 0.75f);
+
+            Color targetColor = GetSkinAdaptedTint(baseColor, alpha);
 
             mats[1].SetColor("_Mask2_Rchannel_ColorAmountA", targetColor);
             mats[2].SetColor("_Mask2_Rchannel_ColorAmountA", targetColor);
@@ -432,11 +453,11 @@ namespace CompanionSomatic
                 _hasSavedTorsoTattoo = true;
             }
 
-            Color targetColor = SomaticConfig.BodyBlushColor != null
+            Color baseBlushColor = SomaticConfig.BodyBlushColor != null
                 ? SomaticConfig.BodyBlushColor.Value
-                : new Color(0.78f, 0.14f, 0.18f, 1f);
+                : new Color(0.68f, 0.10f, 0.14f, 1f);
             float maxAlpha = SomaticConfig.MaxBodyBlushAlpha != null ? SomaticConfig.MaxBodyBlushAlpha.Value : 0.85f;
-            targetColor.a = peakFlush * maxAlpha;
+            Color targetColor = GetSkinAdaptedTint(baseBlushColor, peakFlush * maxAlpha);
 
             // 4. Переключение между top / bottom / both с гистерезисом
             Texture2D desiredTex = _activeBodyBlushTex;
