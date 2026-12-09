@@ -87,8 +87,8 @@ namespace CompanionSomatic
             MaxRoutineInterval = config.Bind("Castle AI Settings", "Max Routine Interval", 180f,
                 "Maximum time in seconds before a companion changes her activity or furniture in the castle.");
 
-            // Visual Settings
-            BlushColorConfig = config.Bind("Visual Settings", "Blush Color", new Color(0.76f, 0.16f, 0.22f, 1f),
+            // Skin Visual Settings
+            BlushColorConfig = config.Bind("Visual Settings", "Blush Color", new Color(0.99f, 0.0f, 0.106f, 1.0f),
                 "Tint color for the dynamic cheek blush decal.");
             MaxBlushAlpha = config.Bind("Visual Settings", "Max Blush Intensity", 0.99f,
                 "Maximum alpha transparency (0.0 to 1.0) of the blush decal at 100 Embarrassment.");
@@ -100,7 +100,7 @@ namespace CompanionSomatic
             // Body Blush (Slap Marks & Flush)
             EnableBodyBlush = config.Bind("Visual Settings", "Enable Body Blush", true,
                 "Enable gradual skin redness on chest/buttocks after physical impacts.");
-            BodyBlushColor = config.Bind("Visual Settings", "Body Blush Color", new Color(0.76f, 0.16f, 0.22f, 1f),
+            BodyBlushColor = config.Bind("Visual Settings", "Body Blush Color", new Color(0.97f, 0.0f, 0.106f, 1.0f),
                 "Tint color for body slap redness.");
             MaxBodyBlushAlpha = config.Bind("Visual Settings", "Max Body Blush Alpha", 0.99f,
                 "Maximum alpha transparency (0.0 to 1.0) of body redness at peak.");

@@ -348,14 +348,29 @@ namespace CompanionSomatic
         private Color GetSkinAdaptedTint(Color baseColor, float alpha)
         {
             Color skinTint = _customization != null ? _customization.skinColor : Color.white;
-            float skinLuma = Mathf.Clamp(skinTint.grayscale, 0.20f, 1.0f);
+            float skinLuma = Mathf.Clamp(skinTint.grayscale, 0.15f, 1.0f);
 
-            return new Color(
-                baseColor.r * Mathf.Lerp(0.32f, 1.0f, skinLuma),
-                baseColor.g * Mathf.Lerp(0.12f, 1.0f, skinLuma),
-                baseColor.b * Mathf.Lerp(0.18f, 1.0f, skinLuma),
-                alpha
+            // 1. Фильтр прилива крови: сохраняем красный канал (0.62..1.0), но сильно гасим зелёный и синий
+            Color flushTint = new Color(
+                baseColor.r * Mathf.Lerp(0.62f, 1.0f, skinLuma),
+                baseColor.g * Mathf.Lerp(0.06f, 1.0f, skinLuma),
+                baseColor.b * Mathf.Lerp(0.10f, 1.0f, skinLuma),
+                1f
             );
+
+            // 2. Учитываем собственный пигмент кожи (на тёмной коже смешиваем с умножением на skinTint)
+            Color multipliedWithSkin = new Color(
+                Mathf.Clamp01(skinTint.r * (0.45f + baseColor.r * 0.75f)),
+                Mathf.Clamp01(skinTint.g * (0.20f + baseColor.g * 0.40f)),
+                Mathf.Clamp01(skinTint.b * (0.22f + baseColor.b * 0.45f)),
+                1f
+            );
+
+            // На светлой коже берём чистый flushTint, на тёмной — плавно переходим к multipliedWithSkin
+            Color finalRgb = Color.Lerp(multipliedWithSkin, flushTint, Mathf.SmoothStep(0.20f, 0.75f, skinLuma));
+            finalRgb.a = alpha;
+
+            return finalRgb;
         }
 
         private void UpdateFaceBlush()
