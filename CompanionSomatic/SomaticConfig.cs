@@ -90,7 +90,7 @@ namespace CompanionSomatic
             // Visual Settings
             BlushColorConfig = config.Bind("Visual Settings", "Blush Color", new Color(0.76f, 0.16f, 0.22f, 1f),
                 "Tint color for the dynamic cheek blush decal.");
-            MaxBlushAlpha = config.Bind("Visual Settings", "Max Blush Intensity", 0.95f,
+            MaxBlushAlpha = config.Bind("Visual Settings", "Max Blush Intensity", 0.99f,
                 "Maximum alpha transparency (0.0 to 1.0) of the blush decal at 100 Embarrassment.");
             SweatGlossBoost = config.Bind("Visual Settings", "Sweat Gloss Boost", 0.30f,
                 "Additional skin smoothness added at 100% emotional stress.");
@@ -102,11 +102,11 @@ namespace CompanionSomatic
                 "Enable gradual skin redness on chest/buttocks after physical impacts.");
             BodyBlushColor = config.Bind("Visual Settings", "Body Blush Color", new Color(0.76f, 0.16f, 0.22f, 1f),
                 "Tint color for body slap redness.");
-            MaxBodyBlushAlpha = config.Bind("Visual Settings", "Max Body Blush Alpha", 0.95f,
+            MaxBodyBlushAlpha = config.Bind("Visual Settings", "Max Body Blush Alpha", 0.99f,
                 "Maximum alpha transparency (0.0 to 1.0) of body redness at peak.");
-            BodyBlushRiseDuration = config.Bind("Visual Settings", "Body Blush Rise Seconds", 4.0f,
+            BodyBlushRiseDuration = config.Bind("Visual Settings", "Body Blush Rise Seconds", 10f,
                 "Time in seconds for skin redness to bloom after an impact (test default: 4s; realistic: 10-15s).");
-            BodyBlushCooldownDuration = config.Bind("Visual Settings", "Body Blush Cooldown Seconds", 45.0f,
+            BodyBlushCooldownDuration = config.Bind("Visual Settings", "Body Blush Cooldown Seconds", 800.0f,
                 "Time in seconds for body redness to completely fade away (test default: 45s; realistic: 300-900s).");
 
             // Hearts VFX
