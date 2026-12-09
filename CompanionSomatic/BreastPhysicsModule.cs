@@ -37,9 +37,6 @@ namespace CompanionSomatic
             PluginSomatic.Log?.LogInfo("[BreastPhysics] Subscribed to LoveKinematicBridge (Caress + Impact).");
         }
 
-        private static readonly FieldInfo _jiggleVelField =
-    HarmonyLib.AccessTools.Field(typeof(Jiggle), "m_Velocity");
-
         private static void HandleDetailedProximity(
             CharacterCustomization source,
             string sourceZone,
@@ -50,22 +47,22 @@ namespace CompanionSomatic
             float maxContactRadius,
             Vector3 worldRelativeVelocity)
         {
-            if (target == null || targetZone != "Pectorals") return;
-            if (worldRelativeVelocity.sqrMagnitude < 0.0004f) return; // игнорируем неподвижную руку
+            bool isPectoral = targetZone == "Pectorals" || targetZone == "LeftPectoral" || targetZone == "RightPectoral";
+            if (target == null || !isPectoral) return;
+            if (worldRelativeVelocity.sqrMagnitude < 0.0004f) return;
 
             float coupling = SomaticConfig.BreastCaressCoupling != null
                 ? SomaticConfig.BreastCaressCoupling.Value
                 : 0.35f;
             if (coupling <= 0.001f) return;
 
-            // Чем глубже ладонь прижата к поверхности груди (distance -> 0), тем сильнее сцепление
             float depthFactor = maxContactRadius > 0.001f
                 ? Mathf.Clamp01(1f - (distance / maxContactRadius))
                 : 1f;
 
-            // Плавное подтягивание скорости кости Jiggle к доле скорости руки за кадр
-            float blend = Mathf.Clamp01(coupling * (0.35f + 0.65f * depthFactor) * Time.deltaTime * 18f);
-            ApplyBreastVelocityImpulse(target, exactSubZone, worldRelativeVelocity * blend, isImpact: false);
+            string sideZone = !string.IsNullOrEmpty(exactSubZone) ? exactSubZone : targetZone;
+            float scale = coupling * (0.35f + 0.65f * depthFactor) * Time.deltaTime * 28f;
+            BreastGravityAddon.AddExternalImpulse(target, sideZone, worldRelativeVelocity * scale);
         }
 
         private static void HandleDetailedImpact(
@@ -77,66 +74,17 @@ namespace CompanionSomatic
             float intensity,
             Vector3 impactVelocity)
         {
-            if (target == null || targetZone != "Pectorals" || intensity <= 0.01f) return;
+            bool isPectoral = targetZone == "Pectorals" || targetZone == "LeftPectoral" || targetZone == "RightPectoral";
+            if (target == null || !isPectoral || intensity <= 0.01f) return;
 
             float coupling = SomaticConfig.BreastImpactCoupling != null
                 ? SomaticConfig.BreastImpactCoupling.Value
                 : 1.15f;
             if (coupling <= 0.001f) return;
 
+            string sideZone = !string.IsNullOrEmpty(exactSubZone) ? exactSubZone : targetZone;
             Vector3 impulse = impactVelocity * (coupling * intensity);
-            ApplyBreastVelocityImpulse(target, exactSubZone, impulse, isImpact: true);
-        }
-
-        private static void ApplyBreastVelocityImpulse(
-            CharacterCustomization target,
-            string exactSubZone,
-            Vector3 deltaWorldVel,
-            bool isImpact)
-        {
-            if (_jiggleVelField == null || target == null) return;
-
-            Jiggle[] jiggles = target.GetComponentsInChildren<Jiggle>(true);
-            if (jiggles == null || jiggles.Length == 0) return;
-
-            // Ограничиваем максимальный разовый скачок скорости, чтобы грудь не выворачивало при артефактах анимации
-            float maxStepSpeed = isImpact ? 4.5f : 1.2f;
-            if (deltaWorldVel.magnitude > maxStepSpeed)
-            {
-                deltaWorldVel = deltaWorldVel.normalized * maxStepSpeed;
-            }
-
-            bool hitLeft = exactSubZone == "LeftPectoral";
-            bool hitRight = exactSubZone == "RightPectoral";
-
-            for (int i = 0; i < jiggles.Length; i++)
-            {
-                Jiggle j = jiggles[i];
-                if (j == null || !j.enabled) continue;
-
-                string bName = j.name;
-                bool isBreastBone = bName.IndexOf("Pectoral", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                                    bName.IndexOf("Breast", StringComparison.OrdinalIgnoreCase) >= 0;
-                if (!isBreastBone) continue;
-
-                bool isLeftBone = bName.StartsWith("l", StringComparison.OrdinalIgnoreCase) ||
-                                  bName.IndexOf("Left", StringComparison.OrdinalIgnoreCase) >= 0;
-
-                float sideWeight = 1.0f;
-                if (hitLeft && !isLeftBone) sideWeight = isImpact ? 0.15f : 0.05f;
-                if (hitRight && isLeftBone) sideWeight = isImpact ? 0.15f : 0.05f;
-
-                Vector3 currentVel = (Vector3)_jiggleVelField.GetValue(j);
-                Vector3 nextVel = currentVel + deltaWorldVel * sideWeight;
-
-                // Общий ограничитель скорости пружины груди
-                if (nextVel.magnitude > 6.0f)
-                {
-                    nextVel = nextVel.normalized * 6.0f;
-                }
-
-                _jiggleVelField.SetValue(j, nextVel);
-            }
+            BreastGravityAddon.AddExternalImpulse(target, sideZone, impulse);
         }
 
         public static void ApplyValue(Jiggle jiggle, string key, float val)
