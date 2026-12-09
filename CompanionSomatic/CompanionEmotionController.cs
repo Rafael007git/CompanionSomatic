@@ -360,24 +360,50 @@ namespace CompanionSomatic
 
         private void UpdateFaceBlush()
         {
-            if (_customization == null || _customization.body == null) return;
+            if (_customization == null || _customization.body == null || PluginSomatic.BlushTexture == null) return;
 
             Material[] mats = _customization.body.materials;
             if (mats == null || mats.Length <= 4) return;
+            if (mats[1] == null || mats[2] == null || mats[4] == null) return;
 
-            // Если лицевая татуировка не надета и загружена наша face_blush.png — ставим её в слот
-            if (_customization.faceTatoos == null && PluginSomatic.BlushTexture != null)
+            float normalizedEmb = Mathf.Clamp01(Embarrassment / 100f);
+
+            // 1. Если смущение спало — возвращаем исходную лицевую татуировку (если была) и выходим
+            if (normalizedEmb <= 0.005f)
             {
-                if (mats[1].GetTexture("_MakeUpMask2_RGB") != PluginSomatic.BlushTexture)
+                if (_hasSavedFaceTattoo)
                 {
-                    mats[1].SetTexture("_MakeUpMask2_RGB", PluginSomatic.BlushTexture);
-                    mats[2].SetTexture("_MakeUpMask2_RGB", PluginSomatic.BlushTexture);
-                    mats[4].SetTexture("_MakeUpMask2_RGB", PluginSomatic.BlushTexture);
+                    mats[1].SetTexture("_MakeUpMask2_RGB", _savedFaceTattooTex);
+                    mats[2].SetTexture("_MakeUpMask2_RGB", _savedFaceTattooTex);
+                    mats[4].SetTexture("_MakeUpMask2_RGB", _savedFaceTattooTex);
+
+                    mats[1].SetColor("_Mask2_Rchannel_ColorAmountA", _savedFaceTattooColor);
+                    mats[2].SetColor("_Mask2_Rchannel_ColorAmountA", _savedFaceTattooColor);
+                    mats[4].SetColor("_Mask2_Rchannel_ColorAmountA", _savedFaceTattooColor);
+
+                    _hasSavedFaceTattoo = false;
+                    _savedFaceTattooTex = null;
                 }
+                return;
             }
 
-            // Плавно меняем прозрачность и оттенок с учётом тона кожи персонажа
-            float normalizedEmb = Mathf.Clamp01(Embarrassment / 100f);
+            // 2. Сохраняем исходную лицевую татуировку перед первой подменой
+            if (!_hasSavedFaceTattoo)
+            {
+                _savedFaceTattooTex = mats[1].GetTexture("_MakeUpMask2_RGB");
+                _savedFaceTattooColor = mats[1].GetColor("_Mask2_Rchannel_ColorAmountA");
+                _hasSavedFaceTattoo = true;
+            }
+
+            // 3. Ставим текстуру румянца на лицо, губы и уши
+            if (mats[1].GetTexture("_MakeUpMask2_RGB") != PluginSomatic.BlushTexture)
+            {
+                mats[1].SetTexture("_MakeUpMask2_RGB", PluginSomatic.BlushTexture);
+                mats[2].SetTexture("_MakeUpMask2_RGB", PluginSomatic.BlushTexture);
+                mats[4].SetTexture("_MakeUpMask2_RGB", PluginSomatic.BlushTexture);
+            }
+
+            // 4. Плавно меняем прозрачность и оттенок с учётом тона кожи персонажа
             Color baseColor = SomaticConfig.BlushColorConfig != null
                 ? SomaticConfig.BlushColorConfig.Value
                 : new Color(0.85f, 0.22f, 0.28f, 1f);
