@@ -80,3 +80,11 @@ A **BepInEx** plugin for *She Will Punish Them* that adds dynamic emotional stat
 ### Gameplay Expansion
 - **Companion Awareness & Group Scenes:** Broadcast nearby music playback so idle companions gather around performers, dance, or use easels.
 - **Personality Traits & Cross-Mod API:** Add behavioral traits (*Shy*, *Exhibitionist*, *Submissive*, etc.) and public hooks for external roleplay modules.
+
+---
+
+## Credits & Acknowledgments
+
+* **Bugerry** — For the original *Breast Physics* mod logic that inspired the soft-body breast physics integration.
+* **Curvaceous** — For generously sharing the buttock jiggle physics code and collaborating on cross-mod jiggle hooks.
+* **Aedenthorn** — For *Pose Animations*, *Tattoos*, and the foundational BepInEx plugin patterns for *She Will Punish Them*.
