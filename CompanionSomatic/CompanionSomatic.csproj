@@ -110,6 +110,7 @@
     <Compile Include="EmotionAudioController.cs" />
     <Compile Include="EmotionVfxController.cs" />
     <Compile Include="FaceExpressions.cs" />
+    <Compile Include="FollowManager.cs" />
     <Compile Include="LoveInteractionInterpreter.cs" />
     <Compile Include="NippleGuardPatch.cs" />
     <Compile Include="Patches\CharacterPatch.cs" />

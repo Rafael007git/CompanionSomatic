@@ -17,7 +17,7 @@ namespace CompanionSomatic
     {
         public const string PluginGuid = "com.lorifel007.companionsomatic";
         public const string PluginName = "Companion Somatic";
-        public const string PluginVersion = "0.1.3";
+        public const string PluginVersion = "0.1.4";
 
         public static ManualLogSource Log;
         private Harmony harmony;

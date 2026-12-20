@@ -1,4 +1,5 @@
-﻿using FurnitureAnimations;
+﻿using CompanionEmotionsMod;
+using FurnitureAnimations;
 using FurnitureAnimationsMod;
 using HarmonyLib;
 using System.Collections.Generic;
@@ -464,6 +465,7 @@ namespace CompanionSomatic.Patches
         private void OnDestroy()
         {
             _furnitureObstaclesInitialized = false;
+            FollowManager.RemoveCompanion(_companion);
         }
     }
 
