@@ -21,6 +21,20 @@ namespace CompanionSomatic
         private const float RunStartDistance = 3.5f;
         private const float RunStopDistance = 2.5f;
 
+        // Константы защиты от застревания (Unstuck)
+        private const float StuckTimeThreshold = 1.5f;
+        private const float StuckMinMoveDistance = 0.85f;
+        private const float StuckHopStep = 2.5f;
+
+        private class StuckTrackData
+        {
+            public Vector3 LastCheckPos;
+            public float Timer;
+            public int ConsecutiveHops;
+        }
+
+        private static readonly Dictionary<Companion, StuckTrackData> _stuckData = new Dictionary<Companion, StuckTrackData>();
+
         private static readonly HashSet<Companion> _runningCompanions = new HashSet<Companion>();
         private static float _repathTimer = 0f;
 
@@ -220,6 +234,7 @@ namespace CompanionSomatic
         {
             CallingCompanions.Remove(comp);
             _runningCompanions.Remove(comp);
+            _stuckData.Remove(comp);
 
             Animator anim = comp.GetComponent<Animator>();
             if (anim != null)
@@ -294,6 +309,7 @@ namespace CompanionSomatic
             bool wasFollowing = FollowingCompanions.Remove(comp);
             CallingCompanions.Remove(comp);
             _runningCompanions.Remove(comp);
+            _stuckData.Remove(comp);
 
             Animator anim = comp.GetComponent<Animator>();
             if (anim != null)
@@ -330,6 +346,7 @@ namespace CompanionSomatic
             FollowingCompanions.Remove(comp);
             CallingCompanions.Remove(comp);
             _runningCompanions.Remove(comp);
+            _stuckData.Remove(comp);
         }
 
         public static void ClearAll()
@@ -337,6 +354,7 @@ namespace CompanionSomatic
             FollowingCompanions.Clear();
             CallingCompanions.Clear();
             _runningCompanions.Clear();
+            _stuckData.Clear();
         }
 
         // === HARMONY ПАТЧИ ===
@@ -427,6 +445,8 @@ namespace CompanionSomatic
                 }
             }
 
+            CheckAndResolveStuck(__instance, agent, dist);
+
             Animator anim = __instance.GetComponent<Animator>();
             ID id = __instance.GetComponent<ID>();
             float baseSpeed = (id != null && id.speed > 0f) ? id.speed : 3.5f;
@@ -490,6 +510,88 @@ namespace CompanionSomatic
 
             _lastPlayerPos = curPos;
             _lastPlayerLocation = curLoc;
+        }
+
+        private static void CheckAndResolveStuck(Companion comp, NavMeshAgent agent, float distToPlayer)
+        {
+            if (Player.code == null || distToPlayer <= StopDistance + 0.6f)
+            {
+                _stuckData.Remove(comp);
+                return;
+            }
+
+            if (!_stuckData.TryGetValue(comp, out var data))
+            {
+                _stuckData[comp] = new StuckTrackData
+                {
+                    LastCheckPos = comp.transform.position,
+                    Timer = 0f,
+                    ConsecutiveHops = 0
+                };
+                return;
+            }
+
+            data.Timer += Time.deltaTime;
+            if (data.Timer < StuckTimeThreshold)
+                return;
+
+            float movedDist = Vector3.Distance(comp.transform.position, data.LastCheckPos);
+            data.Timer = 0f;
+            data.LastCheckPos = comp.transform.position;
+
+            if (movedDist >= StuckMinMoveDistance)
+            {
+                data.ConsecutiveHops = 0;
+                return;
+            }
+
+            data.ConsecutiveHops++;
+            PluginSomatic.Log?.LogWarning($"[FollowManager] STUCK detected for {comp.name}: moved={movedDist:F2}m in {StuckTimeThreshold}s, distToPlayer={distToPlayer:F1}m, hop#{data.ConsecutiveHops}, hasPath={agent.hasPath}, pathStatus={agent.pathStatus}");
+
+            Vector3 targetHop;
+
+            if (data.ConsecutiveHops >= 3)
+            {
+                targetHop = Player.code.transform.position - Player.code.transform.forward * 2.5f;
+                data.ConsecutiveHops = 0;
+            }
+            else if (agent.hasPath && agent.path != null && agent.path.corners != null && agent.path.corners.Length > 1)
+            {
+                Vector3 nextCorner = agent.path.corners[1];
+                Vector3 toCorner = nextCorner - comp.transform.position;
+                targetHop = toCorner.magnitude > StuckHopStep
+                    ? comp.transform.position + toCorner.normalized * StuckHopStep
+                    : nextCorner;
+            }
+            else
+            {
+                Vector3 toPlayer = Player.code.transform.position - comp.transform.position;
+                targetHop = comp.transform.position + toPlayer.normalized * Mathf.Min(StuckHopStep, toPlayer.magnitude);
+            }
+
+            // Приподнимаем точку поиска на +1.5м вверх, чтобы при провале под пол находить поверхность пола над головой
+            Vector3 searchOrigin = targetHop + Vector3.up * 1.5f;
+
+            if (NavMesh.SamplePosition(searchOrigin, out NavMeshHit hit, 5.0f, NavMesh.AllAreas))
+            {
+                bool warped = agent.Warp(hit.position);
+                comp.transform.position = hit.position;
+                agent.SetDestination(Player.code.transform.position);
+                data.LastCheckPos = hit.position;
+                PluginSomatic.Log?.LogInfo($"[FollowManager] Unstuck warp SUCCESS for {comp.name}: warped={warped} -> {hit.position}");
+            }
+            else if (NavMesh.SamplePosition(Player.code.transform.position + Vector3.up * 1.0f, out NavMeshHit playerHit, 5.0f, NavMesh.AllAreas))
+            {
+                bool warped = agent.Warp(playerHit.position);
+                comp.transform.position = playerHit.position;
+                agent.SetDestination(Player.code.transform.position);
+                data.LastCheckPos = playerHit.position;
+                PluginSomatic.Log?.LogWarning($"[FollowManager] Unstuck hop failed, emergency warp near player for {comp.name}: warped={warped} -> {playerHit.position}");
+            }
+            else
+            {
+                PluginSomatic.Log?.LogError($"[FollowManager] Unstuck FAILED completely for {comp.name}: no NavMesh near {searchOrigin} or player!");
+            }
         }
 
     }
