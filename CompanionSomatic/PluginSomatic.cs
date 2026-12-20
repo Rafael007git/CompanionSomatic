@@ -1,6 +1,6 @@
 ﻿using BepInEx;
 using BepInEx.Logging;
-using CompanionEmotionsMod;
+using CompanionSomatic;
 using HarmonyLib;
 using System.Collections.Generic;
 using System.IO;
@@ -18,7 +18,7 @@ namespace CompanionSomatic
     {
         public const string PluginGuid = "com.lorifel007.companionsomatic";
         public const string PluginName = "Companion Somatic";
-        public const string PluginVersion = "0.1.5";
+        public const string PluginVersion = "0.1.6";
 
         public static ManualLogSource Log;
         private Harmony harmony;
@@ -74,19 +74,16 @@ namespace CompanionSomatic
             string pluginDir = System.IO.Path.GetDirectoryName(Info.Location);
             BarkLocalization.Initialize(pluginDir);
             gameObject.AddComponent<FloatingBarkManager>();
+
+            UnityEngine.SceneManagement.SceneManager.sceneLoaded += (scene, mode) =>
+            {
+                StartCoroutine(RecordEntryAfterLoad());
+            };
         }
 
         private void LoadAssets()
         {
-            // Поддерживаем старую папку ассетов CompanionEmotionsMod, если новая CompanionSomatic ещё не создана
             string modFolder = Path.Combine(Paths.PluginPath, "CompanionSomatic");
-            if (!Directory.Exists(modFolder))
-            {
-                string legacyFolder = Path.Combine(Paths.PluginPath, "CompanionEmotionsMod");
-                if (Directory.Exists(legacyFolder))
-                    modFolder = legacyFolder;
-            }
-
             string texturesFolder = Path.Combine(modFolder, "textures");
             string posesFolder = Path.Combine(modFolder, "poses");
 
@@ -121,6 +118,16 @@ namespace CompanionSomatic
             return null;
         }
 
+        private System.Collections.IEnumerator RecordEntryAfterLoad()
+        {
+            yield return null;
+            yield return new WaitForSeconds(0.15f);
+            if (Player.code != null)
+            {
+                FollowManager.RecordLocationEntry(Player.code.transform.position, Player.code.transform.rotation);
+            }
+        }
+
         private void Update()
         {
             BreastPhysicsModule.UpdatePerFrame();
@@ -130,6 +137,8 @@ namespace CompanionSomatic
                 SomaticConfig.ShowDebugOverlay.Value = !SomaticConfig.ShowDebugOverlay.Value;
                 Log.LogInfo($"[{PluginName}] Debug overlay toggled: {SomaticConfig.ShowDebugOverlay.Value}");
             }
+
+            FollowManager.UpdatePlayerEntry();
         }
 
         private void OnDestroy()

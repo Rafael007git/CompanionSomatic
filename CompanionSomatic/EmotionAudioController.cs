@@ -21,7 +21,7 @@ namespace CompanionSomatic
         public bool IsInitialized => _audioSource != null;
 
         /// <summary>
-        /// Однократная загрузка всех .ogg/.wav файлов из BepInEx\plugins\CompanionEmotionsMod\sfx.
+        /// Однократная загрузка всех .ogg/.wav файлов из BepInEx\plugins\CompanionSomatic\sfx.
         /// Вызывать в Plugin.Awake().
         /// </summary>
         public static void LoadSfxPool(MonoBehaviour coroutineHost)
@@ -29,7 +29,7 @@ namespace CompanionSomatic
             if (_isLoading || _slapClips.Count > 0 || coroutineHost == null)
                 return;
 
-            string sfxDir = Path.Combine(Paths.PluginPath, "CompanionEmotionsMod", "sfx");
+            string sfxDir = Path.Combine(Paths.PluginPath, "CompanionSomatic", "sfx");
             if (!Directory.Exists(sfxDir))
             {
                 PluginSomatic.Log?.LogWarning($"[EmotionAudio] SFX folder not found: {sfxDir}");

@@ -1,7 +1,7 @@
 ﻿using System.Collections.Generic;
 using UnityEngine;
 
-namespace CompanionEmotionsMod
+namespace CompanionSomatic
 {
     public class FloatingBarkManager : MonoBehaviour
     {

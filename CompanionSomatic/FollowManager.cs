@@ -7,16 +7,19 @@ using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.AI;
 
-namespace CompanionEmotionsMod
+namespace CompanionSomatic
 {
     [HarmonyPatch]
     public static class FollowManager
     {
         public static readonly HashSet<Companion> FollowingCompanions = new HashSet<Companion>();
+        public static readonly HashSet<Companion> CallingCompanions = new HashSet<Companion>();
 
+        public const float CallMinDistance = 7.0f;
         private const float StopDistance = 2.0f;
-        private const float RunStartDistance = 6.0f;
-        private const float RunStopDistance = 3.0f;
+        private const float ArriveDistance = 2.5f;
+        private const float RunStartDistance = 3.5f;
+        private const float RunStopDistance = 2.5f;
 
         private static readonly HashSet<Companion> _runningCompanions = new HashSet<Companion>();
         private static float _repathTimer = 0f;
@@ -26,38 +29,231 @@ namespace CompanionEmotionsMod
             return comp != null && FollowingCompanions.Contains(comp);
         }
 
-        public static bool CanFollow(Companion comp)
+        public static bool IsCalling(Companion comp)
         {
-            if (comp == null)
-                return false;
+            return comp != null && CallingCompanions.Contains(comp);
+        }
 
-            ID id = comp.GetComponent<ID>();
-            if (id != null && id.isDead)
-                return false;
+        private static bool IsBusyOrOnFurniture(Companion comp, CharacterCustomization cc)
+        {
+            if (cc == null) return true;
 
-            CharacterCustomization cc = comp.GetComponent<CharacterCustomization>();
-            if (cc == null || !cc.enabled)
-                return false;
-
-            NavMeshAgent agent = comp.GetComponent<NavMeshAgent>();
-            if (agent == null || !agent.enabled || !agent.isOnNavMesh)
-                return false;
-
-            // Если компаньонка взаимодействует с объектом или заблокирована мебелью
+            // Занята объектом или заблокирована мебелью
             if (cc.interactingObject != null || LoveKinematicBridge.IsFurnitureLocked(cc))
-                return false;
+                return true;
 
-            // Если компаньонку несут на руках
+            // На руках у игрока
             if (comp.transform.parent != null && comp.transform.parent.GetComponentInParent<Player>() != null)
-                return false;
+                return true;
 
-            // Проверяем, что персонаж не в позе мебели (PoseControl)
+            // В позе мебели (PoseControl)
             Animator anim = comp.GetComponent<Animator>();
             if (anim != null && anim.runtimeAnimatorController != null &&
                 anim.runtimeAnimatorController.name.Contains("PoseControl"))
+                return true;
+
+            return false;
+        }
+
+        public static bool CanFollow(Companion comp)
+        {
+            if (comp == null) return false;
+
+            ID id = comp.GetComponent<ID>();
+            if (id != null && id.isDead) return false;
+
+            CharacterCustomization cc = comp.GetComponent<CharacterCustomization>();
+            if (cc == null || !cc.enabled || !comp.gameObject.activeInHierarchy) return false;
+
+            NavMeshAgent agent = comp.GetComponent<NavMeshAgent>();
+            if (agent == null || !agent.enabled || !agent.isOnNavMesh) return false;
+
+            return !IsBusyOrOnFurniture(comp, cc);
+        }
+
+        public static bool CanCall(Companion comp)
+        {
+            if (comp == null || Player.code == null) return false;
+
+            ID id = comp.GetComponent<ID>();
+            if (id != null && id.isDead) return false;
+
+            CharacterCustomization cc = comp.GetComponent<CharacterCustomization>();
+            if (cc == null) return false;
+
+            // Если компаньонка не активна на локации — её можно призвать (заспавнить у входа)
+            if (!comp.gameObject.activeInHierarchy)
+                return true;
+
+            // Если уже на локации: пропускаем тех, кто на мебели или ближе CallMinDistance (7м)
+            if (!cc.enabled || IsBusyOrOnFurniture(comp, cc))
                 return false;
 
-            return true;
+            float dist = Vector3.Distance(comp.transform.position, Player.code.transform.position);
+            return dist >= CallMinDistance;
+        }
+
+        public static bool HasAnyCallableCompanion()
+        {
+            if (Global.code == null || Global.code.companions == null || Global.code.companions.items == null)
+                return false;
+
+            for (int i = 0; i < Global.code.companions.items.Count; i++)
+            {
+                Transform t = Global.code.companions.items[i];
+                if (t == null) continue;
+
+                Companion comp = t.GetComponent<Companion>();
+                if (CanCall(comp))
+                    return true;
+            }
+
+            return false;
+        }
+
+        public static void CallCompanion(Companion comp)
+        {
+            if (!CanCall(comp) || Player.code == null) return;
+
+            NavMeshAgent agent = comp.GetComponent<NavMeshAgent>();
+            bool wasAlreadyActive = comp.gameObject.activeInHierarchy;
+            bool canReachPlayerOnFoot = false;
+
+            // Проверяем: активна ли она и есть ли полноценный путь по текущему NavMesh до игрока
+            if (wasAlreadyActive && agent != null && agent.enabled && agent.isOnNavMesh)
+            {
+                NavMeshPath testPath = new NavMeshPath();
+                if (NavMesh.CalculatePath(comp.transform.position, Player.code.transform.position, NavMesh.AllAreas, testPath) &&
+                    testPath.status == NavMeshPathStatus.PathComplete)
+                {
+                    canReachPlayerOnFoot = true;
+                }
+            }
+
+            // Если компаньонки нет на локации ИЛИ она осталась в другой комнате (пути нет) — спавним у входа (Scene.code.spawnPoint)
+            if (!canReachPlayerOnFoot)
+            {
+                if (agent != null) agent.enabled = false;
+
+                Vector3 playerPos = Player.code.transform.position;
+                Vector3 targetSpawnPos = playerPos - Player.code.transform.forward * 8f;
+                Quaternion targetSpawnRot = Player.code.transform.rotation;
+                string spawnSource = "BehindPlayer";
+
+                // 1. Главный приоритет: точная точка входа игрока в текущую локацию (если она в пределах 120м)
+                if (_hasLocationEntry && Vector3.Distance(_locationEntryPos, playerPos) <= 120f)
+                {
+                    targetSpawnPos = _locationEntryPos;
+                    targetSpawnRot = _locationEntryRot;
+                    spawnSource = "LocationEntryPos";
+                }
+                // 2. Запасной вариант: домашние спавнеры компаньонок текущей сцены
+                else if (Scene.code != null && Scene.code.companionSpawners != null &&
+                         Scene.code.companionSpawners.items != null && Scene.code.companionSpawners.items.Count > 0 &&
+                         Scene.code.companionSpawners.items[0] != null)
+                {
+                    targetSpawnPos = Scene.code.companionSpawners.items[0].position;
+                    targetSpawnRot = Scene.code.companionSpawners.items[0].rotation;
+                    spawnSource = "Scene.code.companionSpawners[0]";
+                }
+
+                // Привязываем точку спавна к ближайшей поверхности NavMesh
+                if (NavMesh.SamplePosition(targetSpawnPos, out NavMeshHit hit, 15f, NavMesh.AllAreas))
+                {
+                    targetSpawnPos = hit.position;
+                }
+                else if (NavMesh.SamplePosition(playerPos, out NavMeshHit fallbackHit, 10f, NavMesh.AllAreas))
+                {
+                    targetSpawnPos = fallbackHit.position;
+                    spawnSource += " (fallback near player)";
+                }
+
+                comp.transform.position = targetSpawnPos;
+                comp.transform.rotation = targetSpawnRot;
+                comp.gameObject.SetActive(true);
+
+                if (agent != null)
+                {
+                    agent.enabled = true;
+                    agent.Warp(targetSpawnPos);
+                }
+
+                PluginSomatic.Log?.LogInfo($"[FollowManager] {comp.name} spawned at {spawnSource} ({targetSpawnPos}), dist to player: {Vector3.Distance(targetSpawnPos, playerPos):F1}m");
+            }
+
+            FollowingCompanions.Remove(comp);
+            CallingCompanions.Add(comp);
+            _runningCompanions.Add(comp);
+
+            CastleWanderTracker tracker = comp.GetComponent<CastleWanderTracker>();
+            if (tracker != null)
+            {
+                tracker.UnfreezePhysics();
+            }
+
+            if (canReachPlayerOnFoot)
+            {
+                comp.Stop();
+            }
+
+            comp.charge = false;
+            comp.movingToTarget = Player.code.transform;
+
+            if (agent != null && agent.enabled && agent.isOnNavMesh)
+            {
+                agent.isStopped = false;
+                agent.stoppingDistance = StopDistance;
+                agent.SetDestination(Player.code.transform.position);
+            }
+
+            CharacterCustomization cc = comp.GetComponent<CharacterCustomization>();
+            string orderText = BarkLocalization.GetRandom("call_order", cc);
+            if (!string.IsNullOrEmpty(orderText))
+            {
+                FloatingBarkManager.ShowBark(Player.code.transform, orderText, isCompanion: false, duration: 3.0f, delay: 0f);
+            }
+
+            PluginSomatic.Log?.LogInfo($"[FollowManager] Вызвана компаньонка: {comp.name}");
+        }
+
+        private static void OnCallArrived(Companion comp)
+        {
+            CallingCompanions.Remove(comp);
+            _runningCompanions.Remove(comp);
+
+            Animator anim = comp.GetComponent<Animator>();
+            if (anim != null)
+            {
+                anim.speed = 1.0f;
+            }
+
+            if (Player.code != null && comp.movingToTarget == Player.code.transform)
+            {
+                comp.movingToTarget = null;
+            }
+
+            comp.Stop();
+
+            // Мягко разворачиваемся лицом к игроку при прибытии
+            if (Player.code != null)
+            {
+                Vector3 lookDir = Player.code.transform.position - comp.transform.position;
+                lookDir.y = 0f;
+                if (lookDir.sqrMagnitude > 0.01f)
+                {
+                    comp.transform.rotation = Quaternion.LookRotation(lookDir);
+                }
+            }
+
+            CharacterCustomization cc = comp.GetComponent<CharacterCustomization>();
+            string arriveText = BarkLocalization.GetRandom("call_arrive", cc);
+            if (!string.IsNullOrEmpty(arriveText))
+            {
+                FloatingBarkManager.ShowBark(comp.transform, arriveText, isCompanion: true, duration: 3.4f, delay: 0.15f);
+            }
+
+            // TODO: Здесь в будущем запускаем анимацию приветствия/книксена после прибытия!
+            PluginSomatic.Log?.LogInfo($"[FollowManager] {comp.name} прибыла по вызову игрока.");
         }
 
         public static void StartFollowing(Companion comp)
@@ -66,6 +262,7 @@ namespace CompanionEmotionsMod
 
             FollowingCompanions.Add(comp);
             _runningCompanions.Remove(comp);
+            CallingCompanions.Remove(comp);
 
             CastleWanderTracker tracker = comp.GetComponent<CastleWanderTracker>();
             if (tracker != null)
@@ -94,7 +291,8 @@ namespace CompanionEmotionsMod
         {
             if (comp == null) return;
 
-            FollowingCompanions.Remove(comp);
+            bool wasFollowing = FollowingCompanions.Remove(comp);
+            CallingCompanions.Remove(comp);
             _runningCompanions.Remove(comp);
 
             Animator anim = comp.GetComponent<Animator>();
@@ -109,10 +307,13 @@ namespace CompanionEmotionsMod
             }
 
             comp.Stop();
-            PluginSomatic.Log?.LogInfo($"[FollowManager] {comp.name} прекратила следование.");
 
-            CharacterCustomization cc = comp.GetComponent<CharacterCustomization>();
-            FloatingBarkManager.PlayExchange(cc, "follow_stop_order", "follow_stop_reply", 0.65f);
+            if (wasFollowing)
+            {
+                PluginSomatic.Log?.LogInfo($"[FollowManager] {comp.name} прекратила следование.");
+                CharacterCustomization cc = comp.GetComponent<CharacterCustomization>();
+                FloatingBarkManager.PlayExchange(cc, "follow_stop_order", "follow_stop_reply", 0.65f);
+            }
         }
 
         public static void ToggleFollow(Companion comp)
@@ -127,12 +328,14 @@ namespace CompanionEmotionsMod
         {
             if (comp == null) return;
             FollowingCompanions.Remove(comp);
+            CallingCompanions.Remove(comp);
             _runningCompanions.Remove(comp);
         }
 
         public static void ClearAll()
         {
             FollowingCompanions.Clear();
+            CallingCompanions.Clear();
             _runningCompanions.Clear();
         }
 
@@ -143,7 +346,9 @@ namespace CompanionEmotionsMod
         [HarmonyPostfix]
         public static void Companion_CS_Postfix(Companion __instance)
         {
-            if (!FollowingCompanions.Contains(__instance)) return;
+            bool isFollowing = FollowingCompanions.Contains(__instance);
+            bool isCalling = CallingCompanions.Contains(__instance);
+            if (!isFollowing && !isCalling) return;
 
             if (__instance == null || Player.code == null || !CanFollow(__instance))
             {
@@ -163,7 +368,9 @@ namespace CompanionEmotionsMod
         [HarmonyPrefix]
         public static bool Companion_LateUpdate_Prefix(Companion __instance)
         {
-            if (!FollowingCompanions.Contains(__instance)) return true;
+            bool isFollowing = FollowingCompanions.Contains(__instance);
+            bool isCalling = CallingCompanions.Contains(__instance);
+            if (!isFollowing && !isCalling) return true;
 
             if (__instance == null || Player.code == null || Global.code == null || Global.code.onGUI)
                 return true;
@@ -175,6 +382,15 @@ namespace CompanionEmotionsMod
             if (agent == null || !agent.enabled || !agent.isOnNavMesh)
                 return true;
 
+            float dist = Vector3.Distance(__instance.transform.position, Player.code.transform.position);
+
+            // Если компаньонка бежала по вызову (Call) и добежала — докладываем и переходим в Idle
+            if (isCalling && dist <= ArriveDistance)
+            {
+                OnCallArrived(__instance);
+                return true;
+            }
+
             if (__instance.movingToTarget != Player.code.transform)
             {
                 __instance.movingToTarget = Player.code.transform;
@@ -183,9 +399,6 @@ namespace CompanionEmotionsMod
 
             agent.stoppingDistance = StopDistance;
 
-            float dist = Vector3.Distance(__instance.transform.position, Player.code.transform.position);
-
-            // Обновляем точку назначения к игроку
             _repathTimer -= Time.deltaTime;
             if (_repathTimer <= 0f)
             {
@@ -197,17 +410,21 @@ namespace CompanionEmotionsMod
                 }
             }
 
-            bool isRunning = _runningCompanions.Contains(__instance);
+            // При вызове (Call) компаньонка всегда бежит на максимальной скорости; при Follow — по дистанции
+            bool isRunning = isCalling || _runningCompanions.Contains(__instance);
 
-            if (!isRunning && dist >= RunStartDistance)
+            if (!isCalling)
             {
-                isRunning = true;
-                _runningCompanions.Add(__instance);
-            }
-            else if (isRunning && dist <= RunStopDistance)
-            {
-                isRunning = false;
-                _runningCompanions.Remove(__instance);
+                if (!isRunning && dist >= RunStartDistance)
+                {
+                    isRunning = true;
+                    _runningCompanions.Add(__instance);
+                }
+                else if (isRunning && dist <= RunStopDistance)
+                {
+                    isRunning = false;
+                    _runningCompanions.Remove(__instance);
+                }
             }
 
             Animator anim = __instance.GetComponent<Animator>();
@@ -225,15 +442,54 @@ namespace CompanionEmotionsMod
                     tpc.Move(agent.desiredVelocity.normalized, false, false);
                 }
 
-                // Блокируем ванильный LateUpdate(), чтобы он не перезаписал Move(... * 0.5f)!
                 return false;
             }
             else
             {
                 agent.speed = baseSpeed * 0.5f;
                 if (anim != null) anim.speed = 1.0f;
-                return true; // В режиме шага отдаём управление стандартному LateUpdate()
+                return true;
             }
+        }
+
+        private static Vector3 _locationEntryPos;
+        private static Quaternion _locationEntryRot = Quaternion.identity;
+        private static bool _hasLocationEntry;
+        private static Location _lastPlayerLocation;
+        private static Vector3 _lastPlayerPos;
+        private static bool _hasPlayerPos;
+
+        public static void RecordLocationEntry(Vector3 pos, Quaternion rot)
+        {
+            _locationEntryPos = pos;
+            _locationEntryRot = rot;
+            _hasLocationEntry = true;
+            PluginSomatic.Log?.LogInfo($"[FollowManager] Location entry point recorded: {pos}");
+        }
+
+        public static void UpdatePlayerEntry()
+        {
+            if (Player.code == null || Global.code == null) return;
+
+            Vector3 curPos = Player.code.transform.position;
+            Location curLoc = Global.code.curlocation;
+
+            if (!_hasPlayerPos)
+            {
+                _hasPlayerPos = true;
+                _lastPlayerPos = curPos;
+                _lastPlayerLocation = curLoc;
+                RecordLocationEntry(curPos, Player.code.transform.rotation);
+                return;
+            }
+
+            if (curLoc != _lastPlayerLocation || Vector3.Distance(curPos, _lastPlayerPos) > 15f)
+            {
+                RecordLocationEntry(curPos, Player.code.transform.rotation);
+            }
+
+            _lastPlayerPos = curPos;
+            _lastPlayerLocation = curLoc;
         }
 
     }

@@ -1,4 +1,4 @@
-﻿using CompanionEmotionsMod;
+﻿using CompanionSomatic;
 using FurnitureAnimations;
 using FurnitureAnimationsMod;
 using HarmonyLib;

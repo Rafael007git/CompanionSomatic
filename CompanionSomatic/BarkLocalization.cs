@@ -5,7 +5,7 @@ using System.IO;
 using System.Text;
 using UnityEngine;
 
-namespace CompanionEmotionsMod
+namespace CompanionSomatic
 {
     public static class BarkLocalization
     {
