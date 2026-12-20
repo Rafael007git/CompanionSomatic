@@ -85,6 +85,9 @@ namespace CompanionEmotionsMod
             }
 
             PluginSomatic.Log?.LogInfo($"[FollowManager] {comp.name} теперь следует за игроком.");
+
+            CharacterCustomization cc = comp.GetComponent<CharacterCustomization>();
+            FloatingBarkManager.PlayExchange(cc, "follow_order", "follow_reply", 0.65f);
         }
 
         public static void StopFollowing(Companion comp)
@@ -107,6 +110,9 @@ namespace CompanionEmotionsMod
 
             comp.Stop();
             PluginSomatic.Log?.LogInfo($"[FollowManager] {comp.name} прекратила следование.");
+
+            CharacterCustomization cc = comp.GetComponent<CharacterCustomization>();
+            FloatingBarkManager.PlayExchange(cc, "follow_stop_order", "follow_stop_reply", 0.65f);
         }
 
         public static void ToggleFollow(Companion comp)

@@ -1,5 +1,6 @@
 ﻿using BepInEx;
 using BepInEx.Logging;
+using CompanionEmotionsMod;
 using HarmonyLib;
 using System.Collections.Generic;
 using System.IO;
@@ -17,7 +18,7 @@ namespace CompanionSomatic
     {
         public const string PluginGuid = "com.lorifel007.companionsomatic";
         public const string PluginName = "Companion Somatic";
-        public const string PluginVersion = "0.1.4";
+        public const string PluginVersion = "0.1.5";
 
         public static ManualLogSource Log;
         private Harmony harmony;
@@ -69,6 +70,10 @@ namespace CompanionSomatic
             LoveInteractionInterpreter.Initialize();
             ButtockJiggleModule.Initialize();
             BreastPhysicsModule.InitializeKinematicReactions();
+
+            string pluginDir = System.IO.Path.GetDirectoryName(Info.Location);
+            BarkLocalization.Initialize(pluginDir);
+            gameObject.AddComponent<FloatingBarkManager>();
         }
 
         private void LoadAssets()

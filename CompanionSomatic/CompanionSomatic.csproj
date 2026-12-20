@@ -90,6 +90,10 @@
     <Reference Include="UnityEngine.PhysicsModule">
       <HintPath>..\..\..\..\..\..\Program Files (x86)\Steam\steamapps\common\She Will Punish Them\She Will Punish Them_Data\Managed\UnityEngine.PhysicsModule.dll</HintPath>
     </Reference>
+    <Reference Include="UnityEngine.TextRenderingModule, Version=0.0.0.0, Culture=neutral, processorArchitecture=MSIL">
+      <SpecificVersion>False</SpecificVersion>
+      <HintPath>..\..\..\..\..\..\Program Files (x86)\Steam\steamapps\common\She Will Punish Them\She Will Punish Them_Data\Managed\UnityEngine.TextRenderingModule.dll</HintPath>
+    </Reference>
     <Reference Include="UnityEngine.UI">
       <HintPath>..\..\..\..\..\..\Program Files (x86)\Steam\steamapps\common\She Will Punish Them\She Will Punish Them_Data\Managed\UnityEngine.UI.dll</HintPath>
     </Reference>
@@ -101,6 +105,7 @@
     </Reference>
   </ItemGroup>
   <ItemGroup>
+    <Compile Include="BarkLocalization.cs" />
     <Compile Include="BodyMorphCatalog.cs" />
     <Compile Include="BreastPhysicsModule.cs" />
     <Compile Include="BreastGravityAddon.cs" />
@@ -110,6 +115,7 @@
     <Compile Include="EmotionAudioController.cs" />
     <Compile Include="EmotionVfxController.cs" />
     <Compile Include="FaceExpressions.cs" />
+    <Compile Include="FloatingBarkManager.cs" />
     <Compile Include="FollowManager.cs" />
     <Compile Include="LoveInteractionInterpreter.cs" />
     <Compile Include="NippleGuardPatch.cs" />
