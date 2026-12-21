@@ -308,6 +308,7 @@ namespace CompanionSomatic
                     if (_headBone == null) CacheAllPoseBones();
                     _audioController.Initialize(this, _headBone != null ? _headBone : transform);
                 }
+                _audioController.UpdateArousalAudio(Arousal, dt);
             }
 
             string charKey = GetCharacterKey();

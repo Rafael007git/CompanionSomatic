@@ -40,6 +40,9 @@ namespace CompanionSomatic
         public static ConfigEntry<Color> HeartVfxSurgeTint;
         public static ConfigEntry<Color> HeartVfxPeakTint;
 
+        // === Аудио (Дыхание и стоны от Arousal) ===
+        public static ConfigEntry<bool> EnableArousalMoans;
+
         // === Физика груди (DuckType.Jiggle) ===
         public static ConfigEntry<bool> EnableBreastPhysics;
         public static ConfigEntry<int> BreastUpdateMode;
@@ -134,6 +137,10 @@ namespace CompanionSomatic
                 "Color multiplier applied to surge burst hearts.");
             HeartVfxPeakTint = config.Bind("Visual Settings", "Hearts VFX Peak Tint", new Color(0.85f, 0.15f, 0.25f, 1.00f),
                 "Crimson color multiplier applied to hearts during Peak Arousal.");
+
+            // Audio Settings
+            EnableArousalMoans = config.Bind("Audio Settings", "Enable Arousal Breathing & Moans", false,
+                "Enable continuous breathing and soft moan audio clips driven by character Arousal (disabled by default).");
 
             // Breast Physics
             EnableBreastPhysics = config.Bind("Breast Physics", "Enabled", true,
