@@ -25,6 +25,9 @@ namespace CompanionSomatic
         // Key skeletal bones for look calculation
         private Transform _centerTargetBone; // chestLower or hip
         private Transform _headBone;
+        private Transform _lowerJawBone;
+        private Quaternion _lowerJawBaseRot;
+        private float _jawOpenWeight;
         private EmotionVfxController _vfxController;
         private EmotionAudioController _audioController;
 
@@ -177,6 +180,11 @@ namespace CompanionSomatic
 
                     if (boneName == "head")
                         _headBone = t;
+                    else if (boneName == "lowerJaw")
+                    {
+                        _lowerJawBone = t;
+                        _lowerJawBaseRot = t.localRotation;
+                    }
                     else if (boneName == "chestLower" || (boneName == "hip" && _centerTargetBone == null))
                         _centerTargetBone = t;
                 }
@@ -330,7 +338,8 @@ namespace CompanionSomatic
             if (IsDisabledForPlayer) return;
 
             // 2. Обновляем мимику в LateUpdate, чтобы перекрывать ванильный аниматор лица
-            _faceExpressions.UpdateExpressions(Embarrassment, Arousal, Pain);
+            bool isMoaning = _audioController != null && _audioController.IsMoaning;
+            _faceExpressions.UpdateExpressions(Embarrassment, Arousal, Pain, isMoaning);
 
             // 3. Плавно обновляем декаль румянца на лице, губах и ушах
             UpdateFaceBlush();
@@ -343,6 +352,9 @@ namespace CompanionSomatic
 
             // 6. Обновляем позу ENF
             UpdateCoverPose();
+
+            // 7. Изящное приоткрывание нижней челюсти (lowerJaw) в такт фактической амплитуде Moans
+            UpdateJawOpen(isMoaning);
 
         }
 
@@ -592,6 +604,27 @@ namespace CompanionSomatic
             }
 
             UpdateNippleArousal();
+        }
+
+        private void UpdateJawOpen(bool isMoaning)
+        {
+            if (_lowerJawBone == null) return;
+
+            float targetWeight = 0f;
+            if (isMoaning && _audioController != null)
+            {
+                float audioAmp = _audioController.GetMoanAmplitude();
+                // Небольшой базовый зазор (0.15) при активном дыхании + живой отклик на фактическую амплитуду звука
+                targetWeight = Mathf.Clamp01(0.15f + audioAmp * 0.85f);
+            }
+
+            // Быстрое сглаживание, чтобы челюсть успевала за ритмом голоса без дёрганья
+            _jawOpenWeight = Mathf.Lerp(_jawOpenWeight, targetWeight, 1f - Mathf.Exp(-14f * Time.deltaTime));
+            if (_jawOpenWeight <= 0.001f) return;
+
+            // В Daz Genesis 8 поворот вокруг локальной оси X опускает нижнюю челюсть вниз
+            const float MaxJawOpenDegrees = 6.5f;
+            _lowerJawBone.localRotation = _lowerJawBaseRot * Quaternion.Euler(_jawOpenWeight * MaxJawOpenDegrees, 0f, 0f);
         }
 
         private void UpdateCoverPose()

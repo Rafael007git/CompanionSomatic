@@ -13,7 +13,7 @@ namespace CompanionSomatic
         // === Константы калибровки дыхания и стонов ===
         private const float ThresholdSlow = 20f;
         private const float ThresholdMedium = 65f;
-        private const float MinSlowVolume = 0.02f;       // Едва слышимый шёпот на пороге 35
+        private const float MinSlowVolume = 0.04f;       // Едва слышимый шёпот на пороге 20
         private const float MaxSlowVolume = 0.70f;       // Плавный выход к 70% на границе 65
         private const float MaxMediumVolume = 0.90f;     // Максимальная громкость на высоком Arousal
         private const float MinPitch = 0.90f;            // Глубокое медленное дыхание на старте
@@ -32,6 +32,7 @@ namespace CompanionSomatic
         private static readonly List<AudioClip> _mediumMoanClips = new List<AudioClip>();
         private static bool _moanClipsScanned;
         private static float _nextMoanScanTime;
+        private static readonly float[] _outputSamples = new float[256];
 
         public static void ScanGameMoanClips()
         {
@@ -91,6 +92,26 @@ namespace CompanionSomatic
         public bool IsInitialized => _audioSource != null;
         public bool IsMoaning => _moanSource != null && _moanSource.isPlaying && _moanSource.volume > 0.03f;
 
+        /// <summary>
+        /// Возвращает фактическую текущую амплитуду звука дыхания/стонов (0..1) для синхронизации челюсти.
+        /// </summary>
+        public float GetMoanAmplitude()
+        {
+            if (_moanSource == null || !_moanSource.isPlaying || _moanSource.volume <= 0.01f)
+                return 0f;
+
+            _moanSource.GetOutputData(_outputSamples, 0);
+
+            float sumSq = 0f;
+            for (int i = 0; i < _outputSamples.Length; i++)
+            {
+                float s = _outputSamples[i];
+                sumSq += s * s;
+            }
+
+            float rms = Mathf.Sqrt(sumSq / _outputSamples.Length);
+            return Mathf.Clamp01(rms * 6.5f);
+        }
 
         /// <summary>
         /// Однократная загрузка всех .ogg/.wav файлов из BepInEx\plugins\CompanionSomatic\sfx.
