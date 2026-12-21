@@ -11,13 +11,16 @@ namespace CompanionSomatic
     public class EmotionAudioController
     {
         // === Константы калибровки дыхания и стонов ===
-        private const float ThresholdSlow = 35f;
+        private const float ThresholdSlow = 20f;
         private const float ThresholdMedium = 65f;
-        private const float MinSlowVolume = 0.10f;
-        private const float MaxVolume = 1.00f;
-        private const float MinPitch = 1.00f;
-        private const float MaxPitch = 1.35f;
-        private const float VolumeFadeSpeed = 1.5f;
+        private const float MinSlowVolume = 0.02f;       // Едва слышимый шёпот на пороге 35
+        private const float MaxSlowVolume = 0.70f;       // Плавный выход к 70% на границе 65
+        private const float MaxMediumVolume = 0.90f;     // Максимальная громкость на высоком Arousal
+        private const float MinPitch = 0.90f;            // Глубокое медленное дыхание на старте
+        private const float MaxPitch = 1.20f;            // Ускорение на пике (без «бурундучка»)
+        private const float VolumeFadeSpeed = 1.2f;
+        private const float FastDecayFadeSpeed = 2.8f;   // Быстрое затухание при спаде Arousal
+        private const float DecayMuteThreshold = -9.0f;  // Скорость падения Arousal (ед/с), при которой звук уходит в ноль
         private const float PitchLerpSpeed = 2.0f;
 
         // Общий пул загруженных сэмплов (загружается один раз при старте мода)
@@ -68,8 +71,7 @@ namespace CompanionSomatic
                 _mediumMoanClips.Sort((a, b) => string.Compare(a.name, b.name, StringComparison.OrdinalIgnoreCase));
 
                 PluginSomatic.Log?.LogInfo(
-                    $"[EmotionAudio] Scan result -> Slow ({_slowMoanClips.Count}): [{string.Join(", ", _slowMoanClips.ConvertAll(c => $"{c.name} ({c.length:F1}s)"))}] | " +
-                    $"Medium ({_mediumMoanClips.Count}): [{string.Join(", ", _mediumMoanClips.ConvertAll(c => $"{c.name} ({c.length:F1}s)"))}]"
+                    $"[EmotionAudio] Cached built-in breathing clips: Slow={_slowMoanClips.Count}, Medium={_mediumMoanClips.Count}"
                 );
             }
 
@@ -83,8 +85,12 @@ namespace CompanionSomatic
         private AudioSource _moanSource;
         private int _lastMoanClipIndex = -1;
         private bool _lastMoanWasMedium;
+        private float _prevArousal;
+        private bool _hasPrevArousal;
 
         public bool IsInitialized => _audioSource != null;
+        public bool IsMoaning => _moanSource != null && _moanSource.isPlaying && _moanSource.volume > 0.03f;
+
 
         /// <summary>
         /// Однократная загрузка всех .ogg/.wav файлов из BepInEx\plugins\CompanionSomatic\sfx.
@@ -211,13 +217,22 @@ namespace CompanionSomatic
             if (_moanSource == null)
                 return;
 
+            float safeDt = Mathf.Max(dt, 0.0001f);
+            float arousalVel = _hasPrevArousal ? (arousal - _prevArousal) / safeDt : 0f;
+            _prevArousal = arousal;
+            _hasPrevArousal = true;
+
             bool enabled = SomaticConfig.EnableArousalMoans != null && SomaticConfig.EnableArousalMoans.Value;
-            if (!enabled || arousal < ThresholdSlow)
+            bool isDecaying = arousalVel < DecayMuteThreshold;
+
+            // Выключаем или быстро уводим в ноль при выключенном конфиге, ниже порога 35 или при спаде Arousal
+            if (!enabled || arousal < ThresholdSlow || isDecaying)
             {
                 if (_moanSource.isPlaying)
                 {
-                    _moanSource.volume = Mathf.MoveTowards(_moanSource.volume, 0f, VolumeFadeSpeed * dt);
-                    if (_moanSource.volume <= 0.005f)
+                    float fadeSpeed = isDecaying ? FastDecayFadeSpeed : VolumeFadeSpeed;
+                    _moanSource.volume = Mathf.MoveTowards(_moanSource.volume, 0f, fadeSpeed * safeDt);
+                    if (_moanSource.volume <= 0.003f)
                     {
                         _moanSource.Stop();
                         _moanSource.clip = null;
@@ -233,7 +248,6 @@ namespace CompanionSomatic
             if (pool.Count == 0)
                 return;
 
-            // Запускаем новый 20-секундный трек только по завершении текущего, чтобы не рвать ритм дыхания
             if (!_moanSource.isPlaying)
             {
                 if (_lastMoanWasMedium != useMedium)
@@ -260,19 +274,20 @@ namespace CompanionSomatic
 
             if (arousal < ThresholdMedium)
             {
+                // Квадратичная кривая (t * t) компенсирует логарифмическое восприятие громкости ухом
                 float t = Mathf.InverseLerp(ThresholdSlow, ThresholdMedium, arousal);
-                targetVolume = Mathf.Lerp(MinSlowVolume, MaxVolume, t);
-                targetPitch = MinPitch;
+                targetVolume = Mathf.Lerp(MinSlowVolume, MaxSlowVolume, t * t);
+                targetPitch = Mathf.Lerp(MinPitch, 1.00f, t);
             }
             else
             {
                 float t = Mathf.InverseLerp(ThresholdMedium, 100f, arousal);
-                targetVolume = MaxVolume;
-                targetPitch = Mathf.Lerp(MinPitch, MaxPitch, t);
+                targetVolume = Mathf.Lerp(MaxSlowVolume, MaxMediumVolume, t);
+                targetPitch = Mathf.Lerp(1.00f, MaxPitch, t);
             }
 
-            _moanSource.volume = Mathf.MoveTowards(_moanSource.volume, targetVolume, VolumeFadeSpeed * dt);
-            _moanSource.pitch = Mathf.Lerp(_moanSource.pitch, targetPitch, 1f - Mathf.Exp(-PitchLerpSpeed * dt));
+            _moanSource.volume = Mathf.MoveTowards(_moanSource.volume, targetVolume, VolumeFadeSpeed * safeDt);
+            _moanSource.pitch = Mathf.Lerp(_moanSource.pitch, targetPitch, 1f - Mathf.Exp(-PitchLerpSpeed * safeDt));
         }
 
     }
