@@ -267,8 +267,11 @@ namespace CompanionSomatic
                 FloatingBarkManager.ShowBark(comp.transform, arriveText, isCompanion: true, duration: 3.4f, delay: 0.15f);
             }
 
-            // TODO: Здесь в будущем запускаем анимацию приветствия/книксена после прибытия!
-            PluginSomatic.Log?.LogInfo($"[FollowManager] {comp.name} прибыла по вызову игрока.");
+            // Здесь запускаем анимацию приветствия/книксена после прибытия
+            float holdTime = UnityEngine.Random.Range(0.5f, 1.5f);
+            SomaticGesturePlayer.PlayRandomPoseByPrefix(comp, "curtsy", holdDuration: holdTime);
+
+            PluginSomatic.Log?.LogInfo($"[FollowManager] {comp.name} arrived to the call of player.");
         }
 
         public static void StartFollowing(Companion comp)
